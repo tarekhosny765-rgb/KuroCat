@@ -6018,6 +6018,8 @@ export class KuroCatEngine {
         mouseHome: spriteMouseHome,
         thinkAmt: this.thinkAmt,
         thinkPhase: this.thinkPhase,
+        leftPawPos: { x: this.leftPaw.pos.x, y: this.leftPaw.pos.y },
+        rightPawPos: { x: this.rightPaw.pos.x, y: this.rightPaw.pos.y },
         cursorX: this.hasPointerPosition ? this.cursorRelX * this.logicalW : null,
         cursorY: this.hasPointerPosition ? this.cursorRelY * this.logicalH : null,
       };

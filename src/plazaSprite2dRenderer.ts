@@ -36,6 +36,9 @@ export interface PlazaSprite2DFrameState {
   /** Continuous AI-companion "Thinking (思考中)" pose weight [0, 1] and phase-accumulated clock. */
   thinkAmt?: number;
   thinkPhase?: number;
+  /** Live logical positions of the engine's paws (key being pressed, desk mouse, or rest). */
+  leftPawPos?: { x: number; y: number };
+  rightPawPos?: { x: number; y: number };
   /** Logical canvas position of the pointer, or null when unknown (touch / no pointer). */
   cursorX?: number | null;
   cursorY?: number | null;
@@ -83,6 +86,9 @@ export class PlazaSprite2DRenderer {
   private pupilX = 0;
   private pupilY = 0;
   private anger = 0;
+  private reachL = 0;
+  private reachR = 0;
+  private keyLean = 0;
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
   private onImageReady: (() => void) | null = null;
@@ -227,7 +233,16 @@ export class PlazaSprite2DRenderer {
         ? clampNum(state.mouseTarget.y - state.mouseHome.y, -14, 14)
         : 0;
 
-    const bodyShiftX = mouseDxTotal * bodyShiftRatio * this.mouseBlend;
+    let bodyShiftX = mouseDxTotal * bodyShiftRatio * this.mouseBlend;
+    if (this.spec?.armReach) {
+      // Lean the whole body a little toward far keys so the reaching arm does not over-stretch.
+      let want = 0;
+      if (state.leftTapTarget > 0.3 && state.leftPawPos) want += state.leftPawPos.x - (state.catCenterX - boxSize * 0.12);
+      if (state.rightTapTarget > 0.3 && state.rightPawPos) want += state.rightPawPos.x - (state.catCenterX + boxSize * 0.12);
+      want = clampNum(want * 0.32, -boxSize * 0.16, boxSize * 0.16) * (1 - this.mouseBlend);
+      this.keyLean += (want - this.keyLean) * approach(want !== 0 ? 14 : 6, dt);
+      bodyShiftX += this.keyLean;
+    }
     const thinkAmt =
       !state.privacyMode && state.sleepAmount < 0.35 && state.scruffAmount < 0.15
         ? clampNum(state.thinkAmt ?? 0, 0, 1) * (1 - this.mouseBlend)
@@ -291,6 +306,79 @@ export class PlazaSprite2DRenderer {
   }
 
   private lastTransform: ComputedSpriteTransform | null = null;
+
+  private toLocal(x: number, y: number, tf: ComputedSpriteTransform): { x: number; y: number } {
+    const dx = x - tf.cx;
+    const dy = y - tf.cy;
+    const c = Math.cos(-tf.rot);
+    const s = Math.sin(-tf.rot);
+    return { x: (dx * c - dy * s) / (tf.sx || 1), y: (dx * s + dy * c) / (tf.sy || 1) };
+  }
+
+  /**
+   * armReach: every arm turns around its elbow pivot and stretches along itself so the hand point lands on the
+   * engine's paw position (pressed key / desk mouse). Returns false when the layers lack the needed anchors.
+   */
+  private renderReachingPaws(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState, tf: ComputedSpriteTransform): boolean {
+    const spec = this.spec;
+    if (!spec?.armReach) return false;
+    const box = tf.boxSize;
+    const dt = Math.min(0.05, Math.max(0.001, state.dt));
+    const maxStretch = clampNum(spec.armReach.maxStretch ?? 1.5, 1, 2.5);
+    const maxRad = (clampNum(spec.armReach.maxDeg ?? 60, 5, 90) * Math.PI) / 180;
+    const mouseOn = this.mouseBlend > 0.25;
+
+    const side = (
+      key: 'leftPaw' | 'rightPaw',
+      downKey: 'leftPawDown' | 'rightPawDown',
+      tap: number,
+      pos: { x: number; y: number } | undefined,
+      grabsMouse: boolean,
+      current: number,
+    ): number => {
+      const ref = spec.layers[key];
+      const active = (tap > 0.25 || grabsMouse) && !!pos && state.sleepAmount < 0.45 && !state.privacyMode;
+      const w = current + ((active ? 1 : 0) - current) * approach(active ? 22 : 9, dt);
+      if (!ref || ref.handX === undefined || ref.handY === undefined) return w;
+      const px = ((ref.pivotX ?? 0.5) - 0.5) * box;
+      const py = ((ref.pivotY ?? 0.5) - 0.5) * box;
+      const rx = (ref.handX - 0.5) * box - px;
+      const ry = (ref.handY - 0.5) * box - py;
+      const rLen = Math.hypot(rx, ry) || 1;
+      let theta = 0;
+      let stretch = 1;
+      if (pos && w > 0.001) {
+        const t = this.toLocal(pos.x, pos.y, tf);
+        const tx = t.x - px;
+        const ty = t.y - py + (grabsMouse ? 0 : box * 0.012 * tap);
+        theta = Math.atan2(ty, tx) - Math.atan2(ry, rx);
+        while (theta > Math.PI) theta -= Math.PI * 2;
+        while (theta < -Math.PI) theta += Math.PI * 2;
+        theta = clampNum(theta, -maxRad, maxRad) * w;
+        stretch = 1 + (clampNum(Math.hypot(tx, ty) / rLen, 0.85, maxStretch) - 1) * w;
+      }
+      const useKey: Sprite2DLayerKey =
+        !grabsMouse && tap > 0.35 && this.images.has(downKey) ? downKey : key;
+      const img = this.images.get(useKey);
+      if (img) {
+        const beta = Math.atan2(-rx, ry);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(theta);
+        ctx.rotate(beta);
+        ctx.scale(1, stretch);
+        ctx.rotate(-beta);
+        ctx.translate(-px, -py);
+        ctx.drawImage(img, -box / 2, -box / 2, box, box);
+        ctx.restore();
+      }
+      return w;
+    };
+
+    this.reachL = side('leftPaw', 'leftPawDown', this.leftTap, state.leftPawPos, mouseOn, this.reachL);
+    this.reachR = side('rightPaw', 'rightPawDown', this.rightTap, state.rightPawPos, false, this.reachR);
+    return true;
+  }
 
   /** Two zZ copies drifting up and fading in a loop while asleep. */
   private drawSleepZ(ctx: CanvasRenderingContext2D, box: number, sleepAmount: number): void {
@@ -458,6 +546,11 @@ export class PlazaSprite2DRenderer {
     ctx.translate(tf.cx, tf.cy);
     ctx.rotate(tf.rot);
     ctx.scale(tf.sx, tf.sy);
+
+    if (this.spec.armReach && this.renderReachingPaws(ctx, state, tf)) {
+      ctx.restore();
+      return;
+    }
 
     const strikeDrop = tf.boxSize * 0.075;
     const mb = this.mouseBlend;

@@ -39,6 +39,9 @@ export interface Sprite2DLayerRef {
   pivotY?: number;
   restDeg?: number;
   tapDeg?: number;
+  /** Fingertip point of a paw layer (fraction of the box), used by armReach. */
+  handX?: number;
+  handY?: number;
 }
 
 export interface Sprite2DMouseSpec {
@@ -90,6 +93,11 @@ export interface Sprite2DSpec {
   armLength?: number;
   /** Largest swing angle in degrees used by armSwing (default 22). */
   armSwingMaxDeg?: number;
+  /**
+   * Arms really reach: each paw layer turns around its pivot and stretches so its hand point lands on the pressed key
+   * or on the desk mouse. Needs pivotX/Y and handX/Y on leftPaw/rightPaw. Overrides armSwing.
+   */
+  armReach?: { maxStretch?: number; maxDeg?: number };
   /**
    * Lip-sync for the petting loop: loudness envelope of purr.mp3 (0..100 per frame at `fps`).
    * While petted, the happy face closes its mouth (mouthClosed) in the quiet parts of the loop.
