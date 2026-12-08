@@ -239,7 +239,9 @@ export class PlazaSprite2DRenderer {
       let want = 0;
       if (state.leftTapTarget > 0.3 && state.leftPawPos) want += state.leftPawPos.x - (state.catCenterX - boxSize * 0.12);
       if (state.rightTapTarget > 0.3 && state.rightPawPos) want += state.rightPawPos.x - (state.catCenterX + boxSize * 0.12);
-      want = clampNum(want * 0.32, -boxSize * 0.16, boxSize * 0.16) * (1 - this.mouseBlend);
+      const leanK = clampNum(this.spec.armReach.lean ?? 0.32, 0, 1);
+      const leanMax = boxSize * clampNum(this.spec.armReach.leanMax ?? 0.16, 0, 0.5);
+      want = clampNum(want * leanK, -leanMax, leanMax) * (1 - this.mouseBlend);
       this.keyLean += (want - this.keyLean) * approach(want !== 0 ? 14 : 6, dt);
       bodyShiftX += this.keyLean;
     }

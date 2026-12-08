@@ -97,7 +97,7 @@ export interface Sprite2DSpec {
    * Arms really reach: each paw layer turns around its pivot and stretches so its hand point lands on the pressed key
    * or on the desk mouse. Needs pivotX/Y and handX/Y on leftPaw/rightPaw. Overrides armSwing.
    */
-  armReach?: { maxStretch?: number; maxDeg?: number };
+  armReach?: { maxStretch?: number; maxDeg?: number; lean?: number; leanMax?: number };
   /**
    * Lip-sync for the petting loop: loudness envelope of purr.mp3 (0..100 per frame at `fps`).
    * While petted, the happy face closes its mouth (mouthClosed) in the quiet parts of the loop.
