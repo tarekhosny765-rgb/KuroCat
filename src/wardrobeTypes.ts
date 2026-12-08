@@ -18,7 +18,9 @@ export type Sprite2DLayerKey =
   | 'privacy'
   | 'tail'
   | 'eyes'
-  | 'overlay';
+  | 'overlay'
+  | 'mouthClosed'
+  | 'mouthWide';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -77,6 +79,17 @@ export interface Sprite2DSpec {
   mouse?: Sprite2DMouseSpec;
   animeChibi?: Sprite2DAnimeChibiSpec;
   peripheralTheme?: Sprite2DPeripheralTheme;
+  /** Keep paws attached at their pivot: sideways reach is drawn as a swing around the pivot instead of a slide. */
+  armSwing?: boolean;
+  /** Pivot-to-hand distance as a share of the sprite box (default 0.13), used by armSwing. */
+  armLength?: number;
+  /**
+   * Lip-sync for the petting loop: loudness envelope of purr.mp3 (0..100 per frame at `fps`).
+   * While petted, the happy face closes its mouth (mouthClosed) in the quiet parts of the loop.
+   */
+  laughMouth?: { fps: number; env: number[] };
+  /** Same idea for the one-shot babble clip (babble.mp3) that plays when the face is clicked. */
+  babbleMouth?: { fps: number; env: number[] };
   layers: Partial<Record<Sprite2DLayerKey, Sprite2DLayerRef>>;
 }
 

@@ -1,4 +1,5 @@
 import type { Sprite2DLayerKey, Sprite2DSpec } from './wardrobeTypes';
+import { catAudio } from './audio';
 
 export interface PlazaSprite2DFrameState {
   dt: number;
@@ -74,6 +75,7 @@ interface ComputedSpriteTransform {
  */
 export class PlazaSprite2DRenderer {
   private spec: Sprite2DSpec | null = null;
+  private laughClock = 0;
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
   private onImageReady: (() => void) | null = null;
@@ -281,6 +283,29 @@ export class PlazaSprite2DRenderer {
 
   private lastTransform: ComputedSpriteTransform | null = null;
 
+  private hasMouthLayers(): boolean {
+    return this.images.has('mouthWide') || this.images.has('mouthClosed');
+  }
+
+  /** Mouth-open level 0..1 from a loudness envelope at time t (seconds); playful fallback when t is unknown. */
+  private envLevel(lm: { fps: number; env: number[] } | undefined, t: number | null, dt: number): number {
+    if (lm && lm.env.length > 0 && lm.fps > 0 && t !== null) {
+      const i = Math.min(lm.env.length - 1, Math.max(0, Math.floor(t * lm.fps)));
+      return clampNum((lm.env[i] ?? 0) / 100, 0, 1);
+    }
+    this.laughClock = (this.laughClock + Math.min(0.05, Math.max(0, dt))) % 1000;
+    return 0.5 + 0.5 * Math.sin(this.laughClock * Math.PI * 2 * 3.2);
+  }
+
+  /** closed below 0.22, the base (half-open) mouth in between, wide above 0.58. */
+  private drawMouth(ctx: CanvasRenderingContext2D, boxSize: number, level: number): void {
+    if (level < 0.22 && this.images.has('mouthClosed')) {
+      this.drawLayer(ctx, 'mouthClosed', boxSize);
+    } else if (level > 0.58 && this.images.has('mouthWide')) {
+      this.drawLayer(ctx, 'mouthWide', boxSize);
+    }
+  }
+
   /** Layer 1 (behind keyboard): tail, base body, cursor-tracking eyes, expressions & overlay. */
   public renderBody(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState): void {
     if (!this.spec) return;
@@ -307,6 +332,19 @@ export class PlazaSprite2DRenderer {
       this.drawLayer(ctx, 'privacy', tf.boxSize);
     } else if (state.sleepAmount > 0.45 && this.images.has('sleep')) {
       this.drawLayer(ctx, 'sleep', tf.boxSize);
+    } else if (this.spec.babbleMouth && catAudio.getBabbleTime() !== null && this.hasMouthLayers()) {
+      // Funny-mouth clip (face click): eyes stay open, the mouth follows the recording.
+      if (state.blinkProgress > 0.45 && this.images.has('blink')) {
+        this.drawLayer(ctx, 'blink', tf.boxSize);
+      }
+      this.drawMouth(ctx, tf.boxSize, this.envLevel(this.spec.babbleMouth, catAudio.getBabbleTime(), state.dt));
+    } else if (state.petEnergy > 0.25 && this.spec.laughMouth && this.images.has('happy')) {
+      // Laughing while petted: squinting happy face, mouth closes in the quiet gaps of the laugh loop.
+      this.drawLayer(ctx, 'happy', tf.boxSize);
+      const level = this.envLevel(this.spec.laughMouth, catAudio.getPurrFileTime(), state.dt);
+      if (level < 0.22 && this.images.has('mouthClosed')) {
+        this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
+      }
     } else if (state.petEnergy > 0.25 && this.images.has('happy')) {
       this.drawLayer(ctx, 'happy', tf.boxSize);
     } else if (state.blinkProgress > 0.45 && this.images.has('blink')) {
@@ -334,6 +372,19 @@ export class PlazaSprite2DRenderer {
     const extraReachY = clampNum(mouseCfg?.reachY ?? 0, -0.4, 0.4) * tf.boxSize * 0.5;
     const clickDrop = this.mousePress * tf.boxSize * 0.024;
 
+    const swing = this.spec.armSwing === true;
+    const armLen = tf.boxSize * clampNum(this.spec.armLength ?? 0.13, 0.05, 0.5);
+    const paw = (key: Sprite2DLayerKey, deg: number, dx: number, dy: number): void => {
+      if (!swing) {
+        this.drawLayer(ctx, key, tf.boxSize, deg, dx, dy);
+        return;
+      }
+      // Arm stays attached at the elbow: horizontal reach becomes rotation, vertical travel is kept tiny.
+      const swingDeg = clampNum((-Math.atan2(dx, armLen) * 180) / Math.PI, -22, 22);
+      const safeDy = clampNum(dy, -tf.boxSize * 0.01, tf.boxSize * 0.022);
+      this.drawLayer(ctx, key, tf.boxSize, deg + swingDeg, 0, safeDy);
+    };
+
     const lpRef = this.spec.layers.leftPaw;
     if (mb > 0.25 && this.images.has('leftPawMouse')) {
       // Tier 1: Author-drawn dedicated mouse-holding paw layer with live mouse delta tracking
@@ -341,9 +392,9 @@ export class PlazaSprite2DRenderer {
       const baseDeg = mRef?.restDeg ?? 0;
       const clickDeg = mRef?.tapDeg ?? baseDeg - 5;
       const deg = baseDeg + (clickDeg - baseDeg) * this.mousePress;
-      const followDx = tf.mouseMoveDx * 0.72 + extraReachX;
+      const followDx = swing ? tf.mouseDxTotal * (1 - tf.bodyShiftRatio) * 0.6 : tf.mouseMoveDx * 0.72 + extraReachX;
       const followDy = tf.mouseMoveDy * 0.72 + extraReachY + clickDrop;
-      this.drawLayer(ctx, 'leftPawMouse', tf.boxSize, deg, followDx, followDy);
+      paw('leftPawMouse', deg, followDx, followDy);
     } else if (mb > 0.01) {
       // Tier 2: Zero-config built-in mouse reach — smoothly slides & tilts leftPaw onto the left desk mouse
       const restDeg = lpRef?.restDeg ?? 0;
@@ -357,19 +408,19 @@ export class PlazaSprite2DRenderer {
       const pawReachY = tf.mouseDyTotal * 0.85 + extraReachY + clickDrop;
       const dx = state.leftOffsetX * (1 - mb) + pawReachX * mb;
       const dy = this.leftTap * strikeDrop * (1 - mb) + pawReachY * mb;
-      this.drawLayer(ctx, 'leftPaw', tf.boxSize, deg, dx, dy);
+      paw('leftPaw', deg, dx, dy);
     } else if (this.leftTap > 0.35 && this.images.has('leftPawDown')) {
-      this.drawLayer(ctx, 'leftPawDown', tf.boxSize, 0, state.leftOffsetX, this.leftTap * tf.boxSize * 0.02);
+      paw('leftPawDown', 0, state.leftOffsetX, this.leftTap * tf.boxSize * 0.02);
     } else {
       const restDeg = lpRef?.restDeg ?? 0;
       const tapDeg = lpRef?.tapDeg ?? -16;
       const deg = restDeg + (tapDeg - restDeg) * this.leftTap;
-      this.drawLayer(ctx, 'leftPaw', tf.boxSize, deg, state.leftOffsetX, this.leftTap * strikeDrop);
+      paw('leftPaw', deg, state.leftOffsetX, this.leftTap * strikeDrop);
     }
 
     const rpRef = this.spec.layers.rightPaw;
     if (this.rightTap > 0.35 && this.images.has('rightPawDown')) {
-      this.drawLayer(ctx, 'rightPawDown', tf.boxSize, 0, state.rightOffsetX, this.rightTap * tf.boxSize * 0.02);
+      paw('rightPawDown', 0, state.rightOffsetX, this.rightTap * tf.boxSize * 0.02);
     } else {
       const restDeg = rpRef?.restDeg ?? 0;
       const tapDeg = rpRef?.tapDeg ?? 16;
@@ -380,7 +431,7 @@ export class PlazaSprite2DRenderer {
       const deg = baseDeg - 22 * ta;
       const dx = state.rightOffsetX * (1 - ta) + thinkDx;
       const dy = this.rightTap * strikeDrop * (1 - ta) + thinkDy;
-      this.drawLayer(ctx, 'rightPaw', tf.boxSize, deg, dx, dy);
+      paw('rightPaw', deg, dx, dy);
     }
 
     ctx.restore();

@@ -1,6 +1,7 @@
 import purrMp3Url from './assets/audio/purr.mp3?url';
 import tailPokeYowlMp3Url from './assets/audio/tail_poke_yowl.mp3?url';
 import handoverYowlMp3Url from './assets/audio/handover_yowl.mp3?url';
+import babbleMp3Url from './assets/audio/babble.mp3?url';
 import siameseYowl from './handoverLite/yowl.json';
 
 export type TypingSoundSlot =
@@ -55,6 +56,16 @@ class CatAudio {
   private graphReady = false;
   private outputGain: GainNode | null = null;
   private purrGain: GainNode | null = null;
+  /** Bookkeeping so sprites can lip-sync to the looping purr/laugh recording. */
+  private purrStartAt = 0;
+  private purrStartOffset = 0;
+  private purrTrimSec = 0;
+  /** One-shot recorded clip that replaces the synthetic boop sneeze (face click). */
+  private babbleBuffer: AudioBuffer | null = null;
+  private babbleCtx: AudioContext | null = null;
+  private babbleLoading: Promise<void> | null = null;
+  private babbleSource: AudioBufferSourceNode | null = null;
+  private babbleStartAt = 0;
   private purrFilter: BiquadFilterNode | null = null;
   private purrSource: AudioBufferSourceNode | null = null;
   private purrBuffer: AudioBuffer | null = null;
@@ -668,6 +679,82 @@ class CatAudio {
     return outBuf;
   }
 
+  /**
+   * Position (seconds, measured in the original purr.mp3) of the purr/laugh loop that is playing right now,
+   * or null when it is silent or still on the synthetic fallback. Used by sprite skins to lip-sync.
+   */
+  public getBabbleTime(): number | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.babbleSource || !this.babbleBuffer) return null;
+    const t = ctx.currentTime - this.babbleStartAt;
+    return t >= 0 && t < this.babbleBuffer.duration ? t : null;
+  }
+
+  private prewarmBabble(ctx: AudioContext): void {
+    if ((this.babbleBuffer && this.babbleCtx === ctx) || this.babbleLoading) return;
+    this.babbleLoading = (async () => {
+      try {
+        const ab = await CatAudio.fetchAudioArrayBuffer(babbleMp3Url);
+        const decoded = await CatAudio.decodeAudioBuffer(ctx, ab);
+        if (this.ctx === ctx) {
+          this.babbleBuffer = decoded;
+          this.babbleCtx = ctx;
+        }
+      } catch {
+        // keep the synthetic sneeze as fallback
+      } finally {
+        this.babbleLoading = null;
+      }
+    })();
+  }
+
+  /** Plays the recorded babble clip; returns false when it is not ready yet (caller falls back to the sneeze). */
+  private playBabble(ctx: AudioContext): boolean {
+    this.prewarmBabble(ctx);
+    if (!this.babbleBuffer || this.babbleCtx !== ctx) return false;
+    try {
+      if (this.babbleSource) {
+        try {
+          this.babbleSource.stop();
+        } catch {
+          // already stopped
+        }
+      }
+      const src = ctx.createBufferSource();
+      const g = ctx.createGain();
+      g.gain.value = 1;
+      src.buffer = this.babbleBuffer;
+      src.connect(g);
+      g.connect(this.getMasterOutput(ctx));
+      src.start(ctx.currentTime + 0.005);
+      this.babbleStartAt = ctx.currentTime + 0.005;
+      this.babbleSource = src;
+      src.onended = () => {
+        if (this.babbleSource === src) this.babbleSource = null;
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public getPurrFileTime(): number | null {
+    const ctx = this.ctx;
+    const src = this.purrSource;
+    if (!ctx || !src || !src.buffer || src.buffer !== this.purrBuffer || this.currentIntensity <= 0.02) return null;
+    const dur = src.buffer.duration;
+    if (!(dur > 0)) return null;
+    const rate = src.playbackRate.value || 1;
+    const pos = (this.purrStartOffset + Math.max(0, ctx.currentTime - this.purrStartAt) * rate) % dur;
+    return pos + this.purrTrimSec;
+  }
+
   private prewarmPurrBuffer(ctx: AudioContext): void {
     if (this.purrBuffer || this.purrDecodePromise || this.purrDecodeFailedCtx === ctx) return;
     const targetCtx = ctx;
@@ -676,6 +763,7 @@ class CatAudio {
         const ab = await CatAudio.fetchAudioArrayBuffer(purrMp3Url);
         const decoded = await CatAudio.decodeAudioBuffer(targetCtx, ab);
         if (this.ctx !== targetCtx) return;
+        this.purrTrimSec = Math.min(0.12, decoded.duration * 0.08);
         this.purrBuffer = CatAudio.buildSeamlessPurrBuffer(targetCtx, decoded);
         // If user is currently petting on the temporary fallback buffer, smoothly swap to real cat audio
         const toneAllowed = this.currentPurrTone === 'knead' ? this.idlePurrEnabled : this.enabled;
@@ -715,6 +803,8 @@ class CatAudio {
     const offset =
       randomOffset && buf.duration > 0.25 ? Math.random() * (buf.duration - 0.15) : 0;
     src.start(0, offset);
+    this.purrStartAt = ctx.currentTime;
+    this.purrStartOffset = offset;
     this.purrSource = src;
   }
 
@@ -731,7 +821,7 @@ class CatAudio {
     const targetGain = intensity > 0.01 ? intensity * gainScale : 0.0001;
     this.purrGain.gain.setTargetAtTime(targetGain, now, timeConst);
     if (this.purrFilter) {
-      const lpFreq = tone === 'chin' ? 2600 : tone === 'knead' ? 1900 : 3400;
+      const lpFreq = tone === 'chin' ? 6500 : tone === 'knead' ? 5000 : 8000;
       this.purrFilter.frequency.setTargetAtTime(lpFreq, now, 0.12);
     }
     if (this.purrSource) {
@@ -749,7 +839,7 @@ class CatAudio {
     try {
       const purrFilter = ctx.createBiquadFilter();
       purrFilter.type = 'lowpass';
-      purrFilter.frequency.value = 3400;
+      purrFilter.frequency.value = 8000;
       purrFilter.Q.value = 0.7;
 
       const purrGain = ctx.createGain();
@@ -762,6 +852,7 @@ class CatAudio {
       this.purrGain = purrGain;
       this.graphReady = true;
       this.prewarmPurrBuffer(ctx);
+      this.prewarmBabble(ctx);
 
       return true;
     } catch {
@@ -1060,6 +1151,7 @@ class CatAudio {
   public playBoopSneeze(): void {
     const ctx = this.getReadyContext();
     if (!ctx) return;
+    if (this.playBabble(ctx)) return;
 
     try {
       const t0 = ctx.currentTime + 0.008;
