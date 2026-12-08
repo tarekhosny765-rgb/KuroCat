@@ -23,7 +23,9 @@ export type Sprite2DLayerKey =
   | 'mouthWide'
   | 'crocPupil'
   | 'crocAngry'
-  | 'crocAngryFx';
+  | 'crocAngryFx'
+  | 'crocSleep'
+  | 'sleepZ';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -86,6 +88,8 @@ export interface Sprite2DSpec {
   armSwing?: boolean;
   /** Pivot-to-hand distance as a share of the sprite box (default 0.13), used by armSwing. */
   armLength?: number;
+  /** Largest swing angle in degrees used by armSwing (default 22). */
+  armSwingMaxDeg?: number;
   /**
    * Lip-sync for the petting loop: loudness envelope of purr.mp3 (0..100 per frame at `fps`).
    * While petted, the happy face closes its mouth (mouthClosed) in the quiet parts of the loop.

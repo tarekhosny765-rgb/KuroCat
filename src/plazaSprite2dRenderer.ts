@@ -242,7 +242,9 @@ export class PlazaSprite2DRenderer {
       scruffLift +
       this.mousePress * 1.5 -
       Math.sin(thinkPhase) * 1.6 * thinkAmt;
+    const sleepSway = Math.sin(this.breathPhase * 0.5) * 0.022 * clampNum(state.sleepAmount, 0, 1);
     const rot =
+      sleepSway +
       state.headTilt * 0.28 +
       state.scruffSwing * 0.24 * Math.max(0.25, state.scruffAmount) +
       (this.rightTap - this.leftTap) * 0.028 -
@@ -290,6 +292,19 @@ export class PlazaSprite2DRenderer {
 
   private lastTransform: ComputedSpriteTransform | null = null;
 
+  /** Two zZ copies drifting up and fading in a loop while asleep. */
+  private drawSleepZ(ctx: CanvasRenderingContext2D, box: number, sleepAmount: number): void {
+    if (!this.images.has('sleepZ')) return;
+    const fade = clampNum((sleepAmount - 0.45) / 0.4, 0, 1);
+    for (let k = 0; k < 2; k++) {
+      const cyc = (this.guardClock / 3.2 + k * 0.5) % 1;
+      ctx.save();
+      ctx.globalAlpha = fade * Math.sin(cyc * Math.PI);
+      this.drawLayer(ctx, 'sleepZ', box, 0, box * (cyc * 0.05 - 0.035), box * (0.06 - cyc * 0.12));
+      ctx.restore();
+    }
+  }
+
   /** Guardian sidekick: pupil follows the cursor; gets angry while the cursor is close to the head. */
   private drawGuard(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState, tf: ComputedSpriteTransform): void {
     const g = this.spec?.guard;
@@ -306,6 +321,12 @@ export class PlazaSprite2DRenderer {
       const c = Math.cos(-tf.rot);
       const s = Math.sin(-tf.rot);
       local = { x: (dx * c - dy * s) / (tf.sx || 1), y: (dx * s + dy * c) / (tf.sy || 1) };
+    }
+
+    if (state.sleepAmount > 0.45 && this.images.has('crocSleep')) {
+      this.anger = 0;
+      this.drawLayer(ctx, 'crocSleep', box);
+      return;
     }
 
     // Pupil
@@ -400,6 +421,11 @@ export class PlazaSprite2DRenderer {
       this.drawLayer(ctx, 'privacy', tf.boxSize);
     } else if (state.sleepAmount > 0.45 && this.images.has('sleep')) {
       this.drawLayer(ctx, 'sleep', tf.boxSize);
+      // Breathing: little "o" on the inhale, relaxed closed mouth on the exhale.
+      if (this.images.has('mouthClosed') && Math.sin(this.breathPhase) < -0.15) {
+        this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
+      }
+      this.drawSleepZ(ctx, tf.boxSize, state.sleepAmount);
     } else if (this.spec.babbleMouth && catAudio.getBabbleTime() !== null && this.hasMouthLayers()) {
       // Funny-mouth clip (face click): eyes stay open, the mouth follows the recording.
       if (state.blinkProgress > 0.45 && this.images.has('blink')) {
@@ -448,7 +474,8 @@ export class PlazaSprite2DRenderer {
         return;
       }
       // Arm stays attached at the elbow: horizontal reach becomes rotation, vertical travel is kept tiny.
-      const swingDeg = clampNum((-Math.atan2(dx, armLen) * 180) / Math.PI, -22, 22);
+      const maxDeg = clampNum(this.spec?.armSwingMaxDeg ?? 22, 2, 45);
+      const swingDeg = clampNum((-Math.atan2(dx, armLen) * 180) / Math.PI, -maxDeg, maxDeg);
       const safeDy = clampNum(dy, -tf.boxSize * 0.01, tf.boxSize * 0.022);
       this.drawLayer(ctx, key, tf.boxSize, deg + swingDeg, 0, safeDy);
     };
