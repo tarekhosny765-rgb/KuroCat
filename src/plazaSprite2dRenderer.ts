@@ -36,6 +36,10 @@ export interface PlazaSprite2DFrameState {
   /** Continuous AI-companion "Thinking (思考中)" pose weight [0, 1] and phase-accumulated clock. */
   thinkAmt?: number;
   thinkPhase?: number;
+  /** Seconds since the last keyboard / mouse input. */
+  idleSec?: number;
+  /** 0..1 while the character is dizzy from being shaken (drives the crying face). */
+  dizzyAmount?: number;
   /** Live logical positions of the engine's paws (key being pressed, desk mouse, or rest). */
   leftPawPos?: { x: number; y: number };
   rightPawPos?: { x: number; y: number };
@@ -89,6 +93,8 @@ export class PlazaSprite2DRenderer {
   private reachL = 0;
   private reachR = 0;
   private keyLean = 0;
+  private cryAmt = 0;
+  private pacAmt = 0;
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
   private onImageReady: (() => void) | null = null;
@@ -196,7 +202,8 @@ export class PlazaSprite2DRenderer {
     const typingSquash = Math.max(-0.08, Math.min(0.12, state.squash * 0.07));
     const scruffStretch = state.scruffAmount * 0.08;
 
-    const sy = 1 + breath - typingSquash + scruffStretch - this.mousePress * 0.015;
+    const sob = this.cryAmt > 0.05 ? Math.abs(Math.sin(this.guardClock * 9)) * 0.022 * this.cryAmt : 0;
+    const sy = 1 + breath - typingSquash + scruffStretch - this.mousePress * 0.015 - sob;
     const sx = 1 - breath * 0.55 + typingSquash * 0.65 - scruffStretch * 0.55 + this.mousePress * 0.01;
 
     // Fit cleanly right above KuroCat's 2D mechanical keyboard so the sprite rests naturally on the desk
@@ -391,6 +398,70 @@ export class PlazaSprite2DRenderer {
     return true;
   }
 
+  /** Pacifier: hangs on its chain while busy; in the mouth (gently sucked) when idle or asleep. */
+  private drawPacifier(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState, box: number, crying: boolean): void {
+    const cfg = this.spec?.pacifier;
+    if (!cfg || !this.images.has('pacifierHang') || !this.images.has('pacifierMouth')) return;
+    const dt = Math.min(0.05, Math.max(0.001, state.dt));
+    const busy =
+      crying ||
+      state.privacyMode ||
+      state.petEnergy > 0.25 ||
+      state.boopAmount > 0.1 ||
+      catAudio.getBabbleTime() !== null ||
+      this.mouseBlend > 0.2 ||
+      this.leftTap > 0.2 ||
+      this.rightTap > 0.2;
+    const idle = (state.idleSec ?? 0) > (cfg.idleSec ?? 6) || state.sleepAmount > 0.45;
+    const want = !busy && idle ? 1 : 0;
+    this.pacAmt += (want - this.pacAmt) * approach(want ? 5 : 12, dt);
+    const a = clampNum(this.pacAmt, 0, 1);
+    if (a < 0.98) {
+      ctx.save();
+      ctx.globalAlpha = 1 - a;
+      this.drawLayer(ctx, 'pacifierHang', box);
+      ctx.restore();
+    }
+    if (a > 0.02) {
+      const rate = state.sleepAmount > 0.45 ? 0.9 : 1.7;
+      const suck = Math.sin(this.guardClock * Math.PI * 2 * rate);
+      ctx.save();
+      ctx.globalAlpha = a;
+      this.drawLayer(ctx, 'pacifierMouth', box, 0, 0, suck * box * 0.0035);
+      ctx.restore();
+    }
+  }
+
+  /** Crying while shaken (dizzy) or while the cry recording plays. Returns true when the cry face should show. */
+  private updateCry(state: PlazaSprite2DFrameState): boolean {
+    if (!this.images.has('cry') || state.privacyMode) {
+      this.cryAmt = 0;
+      return false;
+    }
+    const want = (state.dizzyAmount ?? 0) > 0.12 || catAudio.getCryTime() !== null;
+    const dt = Math.min(0.05, Math.max(0.001, state.dt));
+    this.cryAmt += ((want ? 1 : 0) - this.cryAmt) * approach(want ? 16 : 4, dt);
+    return this.cryAmt > 0.3;
+  }
+
+  private drawCry(ctx: CanvasRenderingContext2D, box: number): void {
+    this.drawLayer(ctx, 'cry', box);
+    const level = this.envLevel(this.spec?.cryMouth, catAudio.getCryTime(), 0.016);
+    if (level < 0.4 && this.images.has('cryMouthSmall')) this.drawLayer(ctx, 'cryMouthSmall', box);
+    // tears: drops slide down the cheeks and fade, two per eye, staggered
+    for (const key of ['tearDropL', 'tearDropR'] as const) {
+      if (!this.images.has(key)) continue;
+      for (let k = 0; k < 2; k++) {
+        const cyc = (this.guardClock * 1.25 + k * 0.5 + (key === 'tearDropR' ? 0.27 : 0)) % 1;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (1 - cyc) * 1.6) * Math.min(1, cyc * 6);
+        const side = key === 'tearDropL' ? -1 : 1;
+        this.drawLayer(ctx, key, box, 0, side * cyc * box * 0.008, cyc * box * 0.07);
+        ctx.restore();
+      }
+    }
+  }
+
   /** Two zZ copies drifting up and fading in a loop while asleep. */
   private drawSleepZ(ctx: CanvasRenderingContext2D, box: number, sleepAmount: number): void {
     if (!this.images.has('sleepZ')) return;
@@ -449,8 +520,8 @@ export class PlazaSprite2DRenderer {
     this.drawLayer(ctx, 'crocPupil', box, 0, this.pupilX, this.pupilY);
 
     // Anger
-    let near = false;
-    if (local && !state.privacyMode) {
+    let near = this.cryAmt > 0.3;
+    if (!near && local && !state.privacyMode) {
       const hx = (g.headX - 0.5) * box;
       const hy = (g.headY - 0.5) * box;
       near = Math.hypot(local.x - hx, local.y - hy) < g.radius * box;
@@ -516,8 +587,11 @@ export class PlazaSprite2DRenderer {
       Math.max(-1, Math.min(1, state.lookY)) * tf.boxSize * 0.015,
     );
 
+    const crying = this.updateCry(state);
     if (state.privacyMode && this.images.has('privacy')) {
       this.drawLayer(ctx, 'privacy', tf.boxSize);
+    } else if (crying) {
+      this.drawCry(ctx, tf.boxSize);
     } else if (state.sleepAmount > 0.45 && this.images.has('sleep')) {
       this.drawLayer(ctx, 'sleep', tf.boxSize);
       // Breathing: little "o" on the inhale, relaxed closed mouth on the exhale.
@@ -544,6 +618,7 @@ export class PlazaSprite2DRenderer {
       this.drawLayer(ctx, 'blink', tf.boxSize);
     }
 
+    this.drawPacifier(ctx, state, tf.boxSize, crying);
     this.drawLayer(ctx, 'overlay', tf.boxSize);
     ctx.restore();
   }

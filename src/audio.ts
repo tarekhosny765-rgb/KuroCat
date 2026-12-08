@@ -2,6 +2,7 @@ import purrMp3Url from './assets/audio/purr.mp3?url';
 import tailPokeYowlMp3Url from './assets/audio/tail_poke_yowl.mp3?url';
 import handoverYowlMp3Url from './assets/audio/handover_yowl.mp3?url';
 import babbleMp3Url from './assets/audio/babble.mp3?url';
+import cryMp3Url from './assets/audio/cry.mp3?url';
 import siameseYowl from './handoverLite/yowl.json';
 
 export type TypingSoundSlot =
@@ -66,6 +67,12 @@ class CatAudio {
   private babbleLoading: Promise<void> | null = null;
   private babbleSource: AudioBufferSourceNode | null = null;
   private babbleStartAt = 0;
+  /** Recorded cry that replaces the synthetic dizzy sound (shaking the character). */
+  private cryBuffer: AudioBuffer | null = null;
+  private cryCtx: AudioContext | null = null;
+  private cryLoading: Promise<void> | null = null;
+  private crySource: AudioBufferSourceNode | null = null;
+  private cryStartAt = 0;
   private purrFilter: BiquadFilterNode | null = null;
   private purrSource: AudioBufferSourceNode | null = null;
   private purrBuffer: AudioBuffer | null = null;
@@ -683,6 +690,60 @@ class CatAudio {
    * Position (seconds, measured in the original purr.mp3) of the purr/laugh loop that is playing right now,
    * or null when it is silent or still on the synthetic fallback. Used by sprite skins to lip-sync.
    */
+  public getCryTime(): number | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.crySource || !this.cryBuffer) return null;
+    const t = ctx.currentTime - this.cryStartAt;
+    return t >= 0 && t < this.cryBuffer.duration ? t : null;
+  }
+
+  private prewarmCry(ctx: AudioContext): void {
+    if ((this.cryBuffer && this.cryCtx === ctx) || this.cryLoading) return;
+    this.cryLoading = (async () => {
+      try {
+        const ab = await CatAudio.fetchAudioArrayBuffer(cryMp3Url);
+        const decoded = await CatAudio.decodeAudioBuffer(ctx, ab);
+        if (this.ctx === ctx) {
+          this.cryBuffer = decoded;
+          this.cryCtx = ctx;
+        }
+      } catch {
+        // keep the synthetic dizzy sound as fallback
+      } finally {
+        this.cryLoading = null;
+      }
+    })();
+  }
+
+  private playCry(ctx: AudioContext): boolean {
+    this.prewarmCry(ctx);
+    if (!this.cryBuffer || this.cryCtx !== ctx) return false;
+    if (this.getCryTime() !== null) return true; // already crying: let it finish
+    try {
+      const src = ctx.createBufferSource();
+      const g = ctx.createGain();
+      g.gain.value = 1;
+      src.buffer = this.cryBuffer;
+      src.connect(g);
+      g.connect(this.getMasterOutput(ctx));
+      src.start(ctx.currentTime + 0.005);
+      this.cryStartAt = ctx.currentTime + 0.005;
+      this.crySource = src;
+      src.onended = () => {
+        if (this.crySource === src) this.crySource = null;
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public getBabbleTime(): number | null {
     const ctx = this.ctx;
     if (!ctx || !this.babbleSource || !this.babbleBuffer) return null;
@@ -853,6 +914,7 @@ class CatAudio {
       this.graphReady = true;
       this.prewarmPurrBuffer(ctx);
       this.prewarmBabble(ctx);
+      this.prewarmCry(ctx);
 
       return true;
     } catch {
@@ -1421,6 +1483,7 @@ class CatAudio {
   public playDizzy(): void {
     const ctx = this.getReadyContext();
     if (!ctx) return;
+    if (this.playCry(ctx)) return;
 
     try {
       const t0 = ctx.currentTime + 0.008;

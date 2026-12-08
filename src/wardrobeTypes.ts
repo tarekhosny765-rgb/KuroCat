@@ -25,7 +25,13 @@ export type Sprite2DLayerKey =
   | 'crocAngry'
   | 'crocAngryFx'
   | 'crocSleep'
-  | 'sleepZ';
+  | 'sleepZ'
+  | 'cry'
+  | 'cryMouthSmall'
+  | 'tearDropL'
+  | 'tearDropR'
+  | 'pacifierHang'
+  | 'pacifierMouth';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -105,6 +111,10 @@ export interface Sprite2DSpec {
   laughMouth?: { fps: number; env: number[] };
   /** Same idea for the one-shot babble clip (babble.mp3) that plays when the face is clicked. */
   babbleMouth?: { fps: number; env: number[] };
+  /** Crying (shake the character): loudness envelope of cry.mp3 for the crying mouth (cry / cryMouthSmall layers). */
+  cryMouth?: { fps: number; env: number[] };
+  /** Pacifier on a clip chain: hangs on the chest while busy, goes into the mouth after `idleSec` without input. */
+  pacifier?: { idleSec?: number };
   /**
    * Guardian sidekick (e.g. a plush crocodile): its pupil layer (crocPupil) follows the cursor, and it turns angry
    * (crocAngry + crocAngryFx fade in) while the cursor is near the character's head. Positions are fractions of the box.
