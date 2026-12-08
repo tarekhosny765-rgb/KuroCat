@@ -94,6 +94,7 @@ export class PlazaSprite2DRenderer {
   private reachR = 0;
   private keyLean = 0;
   private cryAmt = 0;
+  private homeHold = 0;
   private pacAmt = 0;
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
@@ -241,12 +242,24 @@ export class PlazaSprite2DRenderer {
         : 0;
 
     let bodyShiftX = mouseDxTotal * bodyShiftRatio * this.mouseBlend;
+    if (this.spec?.armReach) {
+      // Cursor near the character (about to pet / click it) -> stay at home so the engine's hit zones match.
+      const homeY = kbTop - boxSize * 0.3;
+      const near =
+        state.petEnergy > 0.1 ||
+        (typeof state.cursorX === 'number' &&
+          typeof state.cursorY === 'number' &&
+          Math.abs(state.cursorX - state.catCenterX) < boxSize * 0.62 &&
+          state.cursorY > homeY - boxSize * 0.62 &&
+          state.cursorY < kbTop + boxSize * 0.1);
+      this.homeHold += ((near ? 1 : 0) - this.homeHold) * approach(near ? 14 : 3, dt);
+    }
     if (this.spec?.armReach && state.mouseTarget) {
       // Scoot the whole body toward the desk mouse so the left hand can really sit on it.
       const handX = this.spec.layers.leftPaw?.handX ?? 0.38;
       const restHandX = state.catCenterX + (handX - 0.5) * boxSize;
       const want = clampNum((state.mouseTarget.x - restHandX) * 0.82, -boxSize * 0.85, boxSize * 0.3);
-      bodyShiftX = want * this.mouseBlend;
+      bodyShiftX = want * this.mouseBlend * (1 - this.homeHold);
     }
     if (this.spec?.armReach) {
       // Lean the whole body a little toward far keys so the reaching arm does not over-stretch.
@@ -342,7 +355,7 @@ export class PlazaSprite2DRenderer {
     const dt = Math.min(0.05, Math.max(0.001, state.dt));
     const maxStretch = clampNum(spec.armReach.maxStretch ?? 1.5, 1, 2.5);
     const maxRad = (clampNum(spec.armReach.maxDeg ?? 60, 5, 90) * Math.PI) / 180;
-    const mouseOn = this.mouseBlend > 0.25;
+    const mouseOn = this.mouseBlend > 0.25 && this.homeHold < 0.5;
 
     const side = (
       key: 'leftPaw' | 'rightPaw',
@@ -607,10 +620,14 @@ export class PlazaSprite2DRenderer {
       this.drawMouth(ctx, tf.boxSize, this.envLevel(this.spec.babbleMouth, catAudio.getBabbleTime(), state.dt));
     } else if (state.petEnergy > 0.25 && this.spec.laughMouth && this.images.has('happy')) {
       // Laughing while petted: squinting happy face, mouth closes in the quiet gaps of the laugh loop.
-      this.drawLayer(ctx, 'happy', tf.boxSize);
       const level = this.envLevel(this.spec.laughMouth, catAudio.getPurrFileTime(), state.dt);
-      if (level < 0.22 && this.images.has('mouthClosed')) {
-        this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
+      if (level < 0.22 && this.images.has('happyClosed')) {
+        this.drawLayer(ctx, 'happyClosed', tf.boxSize);
+      } else {
+        this.drawLayer(ctx, 'happy', tf.boxSize);
+        if (level < 0.22 && !this.images.has('happyClosed') && this.images.has('mouthClosed')) {
+          this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
+        }
       }
     } else if (state.petEnergy > 0.25 && this.images.has('happy')) {
       this.drawLayer(ctx, 'happy', tf.boxSize);

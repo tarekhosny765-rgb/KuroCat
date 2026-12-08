@@ -31,7 +31,8 @@ export type Sprite2DLayerKey =
   | 'tearDropL'
   | 'tearDropR'
   | 'pacifierHang'
-  | 'pacifierMouth';
+  | 'pacifierMouth'
+  | 'happyClosed';
 
 export interface Sprite2DLayerRef {
   assetId: string;
