@@ -612,12 +612,26 @@ export class PlazaSprite2DRenderer {
         this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
       }
       this.drawSleepZ(ctx, tf.boxSize, state.sleepAmount);
-    } else if (this.spec.babbleMouth && catAudio.getBabbleTime() !== null && this.hasMouthLayers()) {
+    } else if ((this.spec.babbleMouth || this.spec.babbleShapes) && catAudio.getBabbleTime() !== null && this.hasMouthLayers()) {
       // Funny-mouth clip (face click): eyes stay open, the mouth follows the recording.
       if (state.blinkProgress > 0.45 && this.images.has('blink')) {
         this.drawLayer(ctx, 'blink', tf.boxSize);
       }
-      this.drawMouth(ctx, tf.boxSize, this.envLevel(this.spec.babbleMouth, catAudio.getBabbleTime(), state.dt));
+      const bt = catAudio.getBabbleTime();
+      const shapes = this.spec.babbleShapes;
+      if (shapes && shapes.seq.length > 0 && shapes.fps > 0 && bt !== null) {
+        const shape = shapes.seq[Math.min(shapes.seq.length - 1, Math.max(0, Math.floor(bt * shapes.fps)))] ?? 1;
+        if (shape === 0 && this.images.has('mouthClosed')) {
+          this.drawLayer(ctx, 'mouthClosed', tf.boxSize);
+        } else if (shape === 2 && this.images.has('mouthWide')) {
+          this.drawLayer(ctx, 'mouthWide', tf.boxSize);
+        } else if (shape === 3 && this.images.has('mouthPucker')) {
+          // pursed lips push forward a little in a slow rhythm
+          this.drawLayer(ctx, 'mouthPucker', tf.boxSize, 0, 0, Math.sin(bt * Math.PI * 2 * 2.2) * tf.boxSize * 0.0025);
+        }
+      } else {
+        this.drawMouth(ctx, tf.boxSize, this.envLevel(this.spec.babbleMouth, bt, state.dt));
+      }
     } else if (state.petEnergy > 0.25 && this.spec.laughMouth && this.images.has('happy')) {
       // Laughing while petted: squinting happy face, mouth closes in the quiet gaps of the laugh loop.
       const level = this.envLevel(this.spec.laughMouth, catAudio.getPurrFileTime(), state.dt);

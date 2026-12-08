@@ -32,7 +32,8 @@ export type Sprite2DLayerKey =
   | 'tearDropR'
   | 'pacifierHang'
   | 'pacifierMouth'
-  | 'happyClosed';
+  | 'happyClosed'
+  | 'mouthPucker';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -112,6 +113,11 @@ export interface Sprite2DSpec {
   laughMouth?: { fps: number; env: number[] };
   /** Same idea for the one-shot babble clip (babble.mp3) that plays when the face is clicked. */
   babbleMouth?: { fps: number; env: number[] };
+  /**
+   * Hand-timed mouth shapes for babble.mp3 (wins over babbleMouth): one value per frame at `fps`:
+   * 0 = closed (mouthClosed), 1 = base mouth, 2 = wide (mouthWide), 3 = pursed lips (mouthPucker).
+   */
+  babbleShapes?: { fps: number; seq: number[] };
   /** Crying (shake the character): loudness envelope of cry.mp3 for the crying mouth (cry / cryMouthSmall layers). */
   cryMouth?: { fps: number; env: number[] };
   /** Pacifier on a clip chain: hangs on the chest while busy, goes into the mouth after `idleSec` without input. */
