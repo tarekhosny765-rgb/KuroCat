@@ -234,6 +234,13 @@ export class PlazaSprite2DRenderer {
         : 0;
 
     let bodyShiftX = mouseDxTotal * bodyShiftRatio * this.mouseBlend;
+    if (this.spec?.armReach && state.mouseTarget) {
+      // Scoot the whole body toward the desk mouse so the left hand can really sit on it.
+      const handX = this.spec.layers.leftPaw?.handX ?? 0.38;
+      const restHandX = state.catCenterX + (handX - 0.5) * boxSize;
+      const want = clampNum((state.mouseTarget.x - restHandX) * 0.82, -boxSize * 0.85, boxSize * 0.3);
+      bodyShiftX = want * this.mouseBlend;
+    }
     if (this.spec?.armReach) {
       // Lean the whole body a little toward far keys so the reaching arm does not over-stretch.
       let want = 0;
@@ -265,7 +272,7 @@ export class PlazaSprite2DRenderer {
       state.headTilt * 0.28 +
       state.scruffSwing * 0.24 * Math.max(0.25, state.scruffAmount) +
       (this.rightTap - this.leftTap) * 0.028 -
-      this.mouseBlend * 0.055 +
+      this.mouseBlend * (this.spec?.armReach ? 0.09 : 0.055) +
       (0.055 + Math.sin(thinkPhase) * 0.024) * thinkAmt;
 
     return {
@@ -350,14 +357,16 @@ export class PlazaSprite2DRenderer {
       let theta = 0;
       let stretch = 1;
       if (pos && w > 0.001) {
-        const t = this.toLocal(pos.x, pos.y, tf);
+        const aim = grabsMouse && state.mouseTarget ? { x: state.mouseTarget.x, y: state.mouseTarget.y + 4 } : pos;
+        const t = this.toLocal(aim.x, aim.y, tf);
         const tx = t.x - px;
-        const ty = t.y - py + (grabsMouse ? 0 : box * 0.012 * tap);
+        const ty = t.y - py + (grabsMouse ? box * 0.014 * this.mousePress : box * 0.012 * tap);
         theta = Math.atan2(ty, tx) - Math.atan2(ry, rx);
         while (theta > Math.PI) theta -= Math.PI * 2;
         while (theta < -Math.PI) theta += Math.PI * 2;
         theta = clampNum(theta, -maxRad, maxRad) * w;
-        stretch = 1 + (clampNum(Math.hypot(tx, ty) / rLen, 0.85, maxStretch) - 1) * w;
+        const limit = grabsMouse ? Math.max(maxStretch, 1.3) : maxStretch;
+        stretch = 1 + (clampNum(Math.hypot(tx, ty) / rLen, 0.85, limit) - 1) * w;
       }
       const useKey: Sprite2DLayerKey =
         !grabsMouse && tap > 0.35 && this.images.has(downKey) ? downKey : key;
