@@ -36,6 +36,9 @@ export interface PlazaSprite2DFrameState {
   /** Continuous AI-companion "Thinking (思考中)" pose weight [0, 1] and phase-accumulated clock. */
   thinkAmt?: number;
   thinkPhase?: number;
+  /** Logical canvas position of the pointer, or null when unknown (touch / no pointer). */
+  cursorX?: number | null;
+  cursorY?: number | null;
 }
 
 function clampNum(v: number, lo: number, hi: number): number {
@@ -76,6 +79,10 @@ interface ComputedSpriteTransform {
 export class PlazaSprite2DRenderer {
   private spec: Sprite2DSpec | null = null;
   private laughClock = 0;
+  private guardClock = 0;
+  private pupilX = 0;
+  private pupilY = 0;
+  private anger = 0;
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
   private onImageReady: (() => void) | null = null;
@@ -283,6 +290,66 @@ export class PlazaSprite2DRenderer {
 
   private lastTransform: ComputedSpriteTransform | null = null;
 
+  /** Guardian sidekick: pupil follows the cursor; gets angry while the cursor is close to the head. */
+  private drawGuard(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState, tf: ComputedSpriteTransform): void {
+    const g = this.spec?.guard;
+    if (!g) return;
+    const dt = Math.min(0.05, Math.max(0.001, state.dt));
+    const box = tf.boxSize;
+    this.guardClock = (this.guardClock + dt) % 1000;
+
+    // Cursor in the sprite's local (unrotated, unscaled) space, origin at the box centre.
+    let local: { x: number; y: number } | null = null;
+    if (typeof state.cursorX === 'number' && typeof state.cursorY === 'number') {
+      const dx = state.cursorX - tf.cx;
+      const dy = state.cursorY - tf.cy;
+      const c = Math.cos(-tf.rot);
+      const s = Math.sin(-tf.rot);
+      local = { x: (dx * c - dy * s) / (tf.sx || 1), y: (dx * s + dy * c) / (tf.sy || 1) };
+    }
+
+    // Pupil
+    const ex = (g.eyeX - 0.5) * box;
+    const ey = (g.eyeY - 0.5) * box;
+    let tx = clampNum(state.lookX, -1, 1) * g.travelX * box;
+    let ty = clampNum(state.lookY, -1, 1) * g.travelY * box;
+    if (local) {
+      const vx = local.x - ex;
+      const vy = local.y - ey;
+      const len = Math.hypot(vx, vy);
+      // Exact cursor only when it is close (the engine stops updating it far from the window); else gaze direction.
+      if (len > 0.5 && len < box * 0.95) {
+        const reach = Math.min(1, len / (box * 0.3));
+        tx = (vx / len) * reach * g.travelX * box;
+        ty = (vy / len) * reach * g.travelY * box;
+      }
+    }
+    this.pupilX += (tx - this.pupilX) * approach(16, dt);
+    this.pupilY += (ty - this.pupilY) * approach(16, dt);
+    this.drawLayer(ctx, 'crocPupil', box, 0, this.pupilX, this.pupilY);
+
+    // Anger
+    let near = false;
+    if (local && !state.privacyMode) {
+      const hx = (g.headX - 0.5) * box;
+      const hy = (g.headY - 0.5) * box;
+      near = Math.hypot(local.x - hx, local.y - hy) < g.radius * box;
+    }
+    this.anger += ((near ? 1 : 0) - this.anger) * approach(near ? 7 : 2.6, dt);
+    if (this.anger < 0.01) {
+      this.anger = near ? this.anger : 0;
+      return;
+    }
+    const a = clampNum(this.anger, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    const shake = a > 0.6 ? Math.sin(this.guardClock * 47) * 0.9 : 0;
+    this.drawLayer(ctx, 'crocAngry', box, 0, shake, 0);
+    const bob = Math.sin(this.guardClock * 9) * 2.2;
+    this.drawLayer(ctx, 'crocAngryFx', box, 0, Math.sin(this.guardClock * 23) * 1.2, bob);
+    ctx.restore();
+  }
+
   private hasMouthLayers(): boolean {
     return this.images.has('mouthWide') || this.images.has('mouthClosed');
   }
@@ -319,6 +386,7 @@ export class PlazaSprite2DRenderer {
 
     this.drawLayer(ctx, 'tail', tf.boxSize, Math.sin(this.tailPhase) * 9);
     this.drawLayer(ctx, 'base', tf.boxSize);
+    this.drawGuard(ctx, state, tf);
     this.drawLayer(
       ctx,
       'eyes',

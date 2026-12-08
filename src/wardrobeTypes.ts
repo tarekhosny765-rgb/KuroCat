@@ -20,7 +20,10 @@ export type Sprite2DLayerKey =
   | 'eyes'
   | 'overlay'
   | 'mouthClosed'
-  | 'mouthWide';
+  | 'mouthWide'
+  | 'crocPupil'
+  | 'crocAngry'
+  | 'crocAngryFx';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -90,6 +93,19 @@ export interface Sprite2DSpec {
   laughMouth?: { fps: number; env: number[] };
   /** Same idea for the one-shot babble clip (babble.mp3) that plays when the face is clicked. */
   babbleMouth?: { fps: number; env: number[] };
+  /**
+   * Guardian sidekick (e.g. a plush crocodile): its pupil layer (crocPupil) follows the cursor, and it turns angry
+   * (crocAngry + crocAngryFx fade in) while the cursor is near the character's head. Positions are fractions of the box.
+   */
+  guard?: {
+    eyeX: number;
+    eyeY: number;
+    travelX: number;
+    travelY: number;
+    headX: number;
+    headY: number;
+    radius: number;
+  };
   layers: Partial<Record<Sprite2DLayerKey, Sprite2DLayerRef>>;
 }
 

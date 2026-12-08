@@ -6018,6 +6018,8 @@ export class KuroCatEngine {
         mouseHome: spriteMouseHome,
         thinkAmt: this.thinkAmt,
         thinkPhase: this.thinkPhase,
+        cursorX: this.hasPointerPosition ? this.cursorRelX * this.logicalW : null,
+        cursorY: this.hasPointerPosition ? this.cursorRelY * this.logicalH : null,
       };
 
       // Layer 1: Custom sprite body (behind mechanical keyboard)
