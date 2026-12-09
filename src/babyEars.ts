@@ -311,7 +311,7 @@ class EarListener {
       babyBus.heard('clap');
       return;
     }
-    if (voiced < 12) return;
+    if (voiced < 12 || voiced > 200) return; // a called name is short; long talk / TV is ignored
     // long-term mean of speech frames (channel normalisation)
     for (const fr of seg.frames) {
       this.longMeanN = Math.min(this.longMeanN + 1, 600);
