@@ -1,3 +1,4 @@
+#![allow(dead_code)] // the upstream update checker is not started in the Mazen build
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1103,6 +1104,21 @@ mod winhttp_client {
 
         Ok(())
     }
+}
+
+/// Plain HTTPS GET for the baby skin's content updates (Google Drive), capped at `limit` bytes.
+#[cfg(windows)]
+pub fn baby_http_get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let ua = user_agent_value();
+    let mut body = Vec::with_capacity(64 * 1024);
+    winhttp_client::get_stream(url, &ua, None, 120_000, |chunk| {
+        if body.len() + chunk.len() > limit {
+            return Err("response too large".to_string());
+        }
+        body.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(body)
 }
 
 #[cfg(windows)]

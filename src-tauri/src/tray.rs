@@ -361,20 +361,22 @@ fn build_tray_menu(
         None::<&str>,
     )?;
     let baby_items: Vec<MenuItem<Wry>> = [
-        ("baby:bottle", "🍼 رضّعه ببرونة"),
-        ("baby:biscuit", "🍪 اديله بسكوتة"),
-        ("baby:rattle", "🪇 اديله الشخشيخة"),
-        ("baby:ball", "⚽ العب معاه بالكورة"),
-        ("baby:photos", "📷 صور مازن"),
-        ("baby:age", "🎂 عمر مازن"),
-        ("baby:stats", "📊 عداد النهارده"),
-        ("baby:ears", "👂 سماع اسمه (تشغيل / إيقاف)"),
+        ("baby:bottle", "🍼 Покормить из бутылочки"),
+        ("baby:biscuit", "🍪 Дать печенье"),
+        ("baby:rattle", "🪇 Дать погремушку"),
+        ("baby:ball", "⚽ Поиграть в мяч"),
+        ("baby:photos", "📷 Фото Мазена"),
+        ("baby:age", "🎂 Возраст Мазена"),
+        ("baby:stats", "📊 Счётчик за сегодня"),
+        ("baby:prayer", "🕌 Время намаза"),
+        ("baby:weather", "🌤️ Погода"),
+        ("baby:ears", "👂 Слышать своё имя (вкл / выкл)"),
     ]
     .iter()
     .map(|(id, label)| MenuItem::with_id(app, *id, *label, true, None::<&str>))
     .collect::<tauri::Result<Vec<_>>>()?;
     let baby_refs: Vec<&dyn IsMenuItem<Wry>> = baby_items.iter().map(|m| m as &dyn IsMenuItem<Wry>).collect();
-    let baby_menu = Submenu::with_items(app, "👶 مازن", true, &baby_refs)?;
+    let baby_menu = Submenu::with_items(app, "👶 Мазен", true, &baby_refs)?;
     let toggle_show = MenuItem::with_id(app, "toggle_show", t(lang, "tray.toggle_show"), true, None::<&str>)?;
     let pause_guard_label = if initial.pause_hotkey.is_empty() {
         t(lang, "tray.pause_guard")

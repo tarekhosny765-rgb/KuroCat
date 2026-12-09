@@ -4,6 +4,9 @@
 
 import { babyBus, type StatKey } from './babyBus';
 import { catAudio } from './audio';
+import { babyWeather, devicePlace, hhmm, placeName, prayerName, prayerTimes, weatherKind, weatherWords, type Place, type PrayerKey } from './babyWorld';
+
+const tr = (ar: string, ru: string) => (babyBus.lang === 'ru' ? ru : ar);
 
 type P = [number, number];
 
@@ -20,6 +23,10 @@ export interface BabyLifeSpec {
   /** elbow/shoulder pivots of the arm layers and the forearm length (620-px canvas) */
   arms?: { pl: P; pr: P; len: number };
   ears?: import('./babyEars').EarsSpec;
+  /** where the device is, if its time zone is not one of the known ones (prayer times, weather) */
+  place?: Partial<Place>;
+  /** content version of this pack (auto-update) */
+  version?: number;
 }
 
 export type LifeFace =
@@ -52,7 +59,9 @@ type ActKind =
   | 'frown'
   | 'yawn'
   | 'sneeze'
-  | 'afterMeal';
+  | 'afterMeal'
+  | 'water'
+  | 'pray';
 
 interface Act {
   kind: ActKind;
@@ -85,6 +94,8 @@ const DUR: Record<ActKind, number> = {
   yawn: 2.6,
   sneeze: 1.7,
   afterMeal: 1.8,
+  water: 6,
+  pray: 6,
 };
 
 /** activities the user asked for; nothing automatic interrupts them */
@@ -144,6 +155,17 @@ export function ageLines(bornIso: string, now = new Date()): string[] {
   const mins = rest - hours * 60;
   const years = Math.floor(months / 12);
   const mo = months % 12;
+  if (babyBus.lang === 'ru') {
+    const ru = (n: number, one: string, few: string, many: string) => {
+      const a = n % 10, b = n % 100;
+      return `${n} ${a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many}`;
+    };
+    const bigR: string[] = [];
+    if (years) bigR.push(ru(years, 'год', 'года', 'лет'));
+    if (mo) bigR.push(ru(mo, 'месяц', 'месяца', 'месяцев'));
+    if (days || !bigR.length) bigR.push(ru(days, 'день', 'дня', 'дней'));
+    return [bigR.join(' и '), `${ru(hours, 'час', 'часа', 'часов')} и ${ru(mins, 'минута', 'минуты', 'минут')}`];
+  }
   const big: string[] = [];
   if (years) big.push(plural(years, 'سنة', 'سنتين', 'سنين', 'سنة'));
   if (mo) big.push(plural(mo, 'شهر', 'شهرين', 'شهور', 'شهر'));
@@ -199,13 +221,27 @@ export class BabyLife {
   private crumbs: { x: number; y: number; vy: number; life: number }[] = [];
   private lastRattleDir = 0;
   private lastGulp = 0;
+  private extraVer = -1;
+  private place: Place | null = null;
+  private prayerDay = '';
+  private prayers: Record<PrayerKey, Date> | null = null;
+  private prayerSaid = '';
+  private lastWaterAt = -1e9;
+  private flakes: { x: number; y: number; v: number; r: number; ph: number }[] = [];
   night = false;
 
   setSpec(spec: BabyLifeSpec | undefined | null): void {
     this.spec = spec ?? null;
     babyBus.lifeActive = !!spec;
     babyBus.earsSpec = spec?.ears ?? null;
-    const photos = spec?.photos ?? [];
+    this.place = devicePlace(spec?.place);
+    this.loadPhotos();
+    if (!this.nextSneezeAt) this.nextSneezeAt = 8 * 60 + Math.random() * 7 * 60;
+  }
+
+  private loadPhotos(): void {
+    this.extraVer = babyBus.extraPhotosVersion;
+    const photos = [...(this.spec?.photos ?? []), ...babyBus.extraPhotos];
     const sig = photos.map((p) => p.length).join(',');
     if (sig !== this.photoSig) {
       this.photoSig = sig;
@@ -215,7 +251,6 @@ export class BabyLife {
         return im;
       });
     }
-    if (!this.nextSneezeAt) this.nextSneezeAt = 8 * 60 + Math.random() * 7 * 60;
   }
 
   // ---------------------------------------------------------------- state machine
@@ -328,19 +363,31 @@ export class BabyLife {
         t: 0,
         dur: 8,
         lines: [
-          'مازن النهارده 📊',
-          `😂 ضحك: ${s.laughs}   😴 نام: ${s.naps}`,
-          `🗣️ اتكلم: ${s.babbles}   😢 عيّط: ${s.cries}`,
-          `🍼 أكل: ${s.feeds}   👂 سمع اسمه: ${s.names}`,
+          tr('مازن النهارده 📊', 'Мазен сегодня 📊'),
+          tr(`😂 ضحك: ${s.laughs}   😴 نام: ${s.naps}`, `😂 смеялся: ${s.laughs}   😴 спал: ${s.naps}`),
+          tr(`🗣️ اتكلم: ${s.babbles}   😢 عيّط: ${s.cries}`, `🗣️ лепетал: ${s.babbles}   😢 плакал: ${s.cries}`),
+          tr(`🍼 أكل: ${s.feeds}   👂 سمع اسمه: ${s.names}`, `🍼 ел: ${s.feeds}   👂 слышал имя: ${s.names}`),
           ...(this.spec?.born ? [`🎂 ${ageLines(this.spec.born)[0] ?? ''}`] : []),
         ],
       };
     } else if (a === 'age') {
       this.bubble = { kind: 'age', t: 0, dur: 10, lines: [] };
+    } else if (a === 'prayer') {
+      this.bubble = { kind: 'stats', t: 0, dur: 10, lines: this.prayerLines() };
+    } else if (a === 'weather') {
+      const w = babyWeather.current;
+      this.say(
+        w
+          ? babyBus.lang === 'ru'
+            ? [`Погода: ${placeName(this.place)}`, `${Math.round(w.temp)}°, ${weatherWords(w)}`]
+            : [`الجو في ${placeName(this.place)}`, `${weatherWords(w)}  ${Math.round(w.temp) < 0 ? `${-Math.round(w.temp)}° تحت الصفر` : `${Math.round(w.temp)}°`}`]
+          : [this.place ? tr('مفيش نت دلوقتي 📡', 'Нет интернета 📡') : tr('مش عارف إحنا فين 🌍', 'Не знаю, где мы 🌍')],
+        6,
+      );
     } else if (a === 'ears') {
-      this.say([babyBus.earsEnabled ? '👂 بيسمع اسمه دلوقتي' : '🙉 مش هيسمع حاجة'], 3);
+      this.say([babyBus.earsEnabled ? tr('👂 بيسمع اسمه دلوقتي', '👂 Слушаю своё имя') : tr('🙉 مش هيسمع حاجة', '🙉 Не слушаю')], 3);
     } else if (a === 'photos' && this.photoImgs.length === 0) {
-      this.say(['📷 مفيش صور في النسخة دي'], 3);
+      this.say([tr('📷 مفيش صور في النسخة دي', '📷 Здесь нет фото')], 3);
     } else if (a) {
       this.start(a);
       if (a === 'bottle' || a === 'biscuit') this.stat('feeds');
@@ -372,7 +419,7 @@ export class BabyLife {
     if (!asleep && babyBus.workMinutes() >= 60 && this.clock - this.lastFussAt > 30 * 60 && this.canInterrupt('fuss')) {
       this.lastFussAt = this.clock;
       this.start('fuss');
-      this.say(['كفاية شغل يا بابا 🥺', 'خد بريك ☕'], 5);
+      this.say([tr('كفاية شغل يا بابا 🥺', 'Хватит работать, папа 🥺'), tr('خد بريك ☕', 'Сделай перерыв ☕')], 5);
     }
 
     // yawn just before falling asleep, sneeze now and then
@@ -385,6 +432,18 @@ export class BabyLife {
       this.nextSneezeAt = this.clock + 8 * 60 + Math.random() * 7 * 60;
       this.start('sneeze');
     }
+
+    // the world: photos added on the device, prayer times, weather
+    if (babyBus.extraPhotosVersion !== this.extraVer) this.loadPhotos();
+    babyWeather.tick(this.place);
+    this.prayerTick();
+    const w = babyWeather.current;
+    if (w && w.temp >= 30 && !asleep && !this.act && idle > 3 && this.clock - this.lastWaterAt > 25 * 60) {
+      this.lastWaterAt = this.clock;
+      this.start('water');
+      this.say([tr('حر أوي 🥵', 'Жарко 🥵'), tr('هشرب ميه 💧', 'Попью водички 💧')], 3.5);
+    }
+    this.weatherParticles(dt, weatherKind(w));
 
     // advance the activity
     if (this.act) {
@@ -465,16 +524,71 @@ export class BabyLife {
     this.crumbs = this.crumbs.filter((c) => c.life > 0);
   }
 
+  private prayerLines(): string[] {
+    if (!this.place) return [tr('🕌 مش عارف إحنا في أنهي بلد', '🕌 Не знаю, где мы')];
+    const pt = prayerTimes(this.place);
+    const keys: PrayerKey[] = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
+    const cell = (k: PrayerKey) => `${prayerName(k)} ${hhmm(pt[k])}`;
+    return [
+      tr(`🕌 مواعيد الصلاة في ${placeName(this.place)}`, `🕌 Намаз: ${placeName(this.place)}`),
+      `${cell(keys[0])}   ${cell(keys[1])}`,
+      `${cell(keys[2])}   ${cell(keys[3])}`,
+      `${cell(keys[4])}   ${cell(keys[5])}`,
+    ];
+  }
+
+  /** At each adhan: a bubble with the prayer's name, and Mazen raises his hands. */
+  private prayerTick(): void {
+    if (!this.place) return;
+    const d = new Date();
+    const day = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    if (day !== this.prayerDay) {
+      this.prayerDay = day;
+      this.prayers = prayerTimes(this.place, d);
+    }
+    if (!this.prayers) return;
+    for (const k of ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]) {
+      const at = this.prayers[k].getTime();
+      const id = `${day}-${k}`;
+      if (d.getTime() >= at && d.getTime() - at < 90 * 1000 && this.prayerSaid !== id) {
+        this.prayerSaid = id;
+        const asleep = this.prevSleep > 0.45;
+        if (!asleep && this.canInterrupt('pray')) this.start('pray');
+        this.say([tr('🕌 الله أكبر', '🕌 Аллаху Акбар'), tr(`أذان ${prayerName(k)}`, `Азан: ${prayerName(k)}`)], 8);
+        babyBus.busyUntil = Math.max(babyBus.busyUntil, performance.now() + 2000);
+      }
+    }
+  }
+
+  private weatherParticles(dt: number, kind: string): void {
+    const want = kind === 'snow' ? 26 : kind === 'rain' || kind === 'storm' ? 30 : 0;
+    for (const f of this.flakes) {
+      f.y += f.v * dt;
+      f.x += (kind === 'snow' ? Math.sin(this.clock * 1.5 + f.ph) * 14 : -20) * dt;
+    }
+    this.flakes = this.flakes.filter((f) => f.y < 560);
+    if (this.flakes.length < want && Math.random() < dt * (kind === 'snow' ? 6 : 14)) {
+      this.flakes.push({
+        x: 20 + Math.random() * 580,
+        y: -10,
+        v: kind === 'snow' ? 35 + Math.random() * 25 : 330 + Math.random() * 90,
+        r: kind === 'snow' ? 3 + Math.random() * 3.5 : 1.6,
+        ph: Math.random() * 6,
+      });
+    }
+    if (!want && this.flakes.length > 40) this.flakes.length = 0;
+  }
+
   /** timed sound effects inside activities */
   private actEffects(t0: number, t1: number): void {
     const act = this.act!;
     const crossed = (x: number) => t0 < x && t1 >= x;
     if (act.kind === 'sneeze' && crossed(0.95)) catAudio.babySfx?.('sneeze');
-    if (act.kind === 'bottle' && t1 > 1 && t1 < act.dur - 1 && t1 - this.lastGulp > 1.3) {
+    if ((act.kind === 'bottle' || act.kind === 'water') && t1 > 1 && t1 < act.dur - 1 && t1 - this.lastGulp > 1.3) {
       this.lastGulp = t1;
       catAudio.babySfx?.('gulp');
     }
-    if (act.kind === 'bottle' && t0 === 0) this.lastGulp = 0;
+    if ((act.kind === 'bottle' || act.kind === 'water') && t0 === 0) this.lastGulp = 0;
     if (act.kind === 'biscuit') {
       for (let k = 0; k < 5; k++) {
         if (crossed(0.9 + k * 1.6)) {
@@ -514,7 +628,7 @@ export class BabyLife {
   }
 
   wantsFrames(): boolean {
-    return !!this.act || !!this.bubble || this.chompT >= 0 || this.jawNow > 0.3 || this.confetti.length > 0;
+    return !!this.act || !!this.bubble || this.chompT >= 0 || this.jawNow > 0.3 || this.confetti.length > 0 || this.flakes.length > 0;
   }
 
   face(): LifeFace {
@@ -529,7 +643,10 @@ export class BabyLife {
       case 'frown':
         return 'frown';
       case 'bottle':
+      case 'water':
         return t > 0.7 && t < a.dur - 0.6 ? 'suck' : 'happy';
+      case 'pray':
+        return null;
       case 'biscuit': {
         const c = (t - 0.2) % 1.6;
         if (t < 0.2) return null;
@@ -633,9 +750,15 @@ export class BabyLife {
         const open = (Math.cos(t * Math.PI * 2 * 2.4) + 1) / 2; // 0 = hands together
         return both(58 - 26 * open, 58 - 26 * open, 120);
       }
-      case 'bottle': {
-        const b = this.bottlePose(t);
+      case 'bottle':
+      case 'water': {
+        const b = this.bottlePose(t, a.dur);
         return { w: env, L: b.handL, R: b.handR };
+      }
+      case 'pray': {
+        // du'a: both hands raised in front of the chest, a little apart
+        const lift = bell(t, 0, a.dur, 0.6);
+        return both(30 + 18 * lift, 30 + 18 * lift, ar.len * (1 - 0.1 * lift));
       }
       case 'biscuit': {
         const c = Math.max(0, (t - 0.2) % 1.6);
@@ -658,11 +781,11 @@ export class BabyLife {
   }
 
   /** Upright bottle: nipple in the mouth, both hands holding its lower part in front of the chest. */
-  private bottlePose(t: number): { top: P; handL: P; handR: P; amount: number } {
+  private bottlePose(t: number, dur = DUR.bottle): { top: P; handL: P; handR: P; amount: number } {
     const f = this.spec!.face;
     const ar = this.spec!.arms ?? { pl: [206, 389] as P, pr: [404, 389] as P, len: 128 };
     const inT = ease(t / 0.8);
-    const outT = ease((t - (DUR.bottle - 0.7)) / 0.7);
+    const outT = ease((t - (dur - 0.7)) / 0.7);
     const away = (1 - inT + outT) * 110;
     const suck = t > 0.8 ? Math.sin(t * Math.PI * 2 * 1.6) * 1.8 : 0;
     const top: P = [f.mouth[0], f.mouth[1] - 2 + away + suck];
@@ -678,7 +801,7 @@ export class BabyLife {
       top,
       handL: polar(ar.pl, l.deg, l.len, 'L'),
       handR: polar(ar.pr, r.deg, r.len, 'R'),
-      amount: clamp(1 - (t - 0.8) / (DUR.bottle - 1.6), 0, 1),
+      amount: clamp(1 - (t - 0.8) / (dur - 1.6), 0, 1),
     };
   }
 
@@ -897,8 +1020,13 @@ export class BabyLife {
     this.tr(ctx, box);
     const occ = this.occasion();
     const [hx, hy] = this.spec.face.headTop;
+    const w = babyWeather.current;
+    const cold = !!w && w.temp <= 3;
+    if (cold) this.drawScarf(ctx);
     if (occ === 'birthday' || occ === 'month') this.drawPartyHat(ctx, hx - 10, hy + 40);
     else if (occ === 'newyear') this.drawSantaHat(ctx, hx + 4, hy + 78);
+    else if (cold) this.drawBeanie(ctx, hx + 2, hy + 84);
+    this.drawFlakes(ctx, weatherKind(w));
     for (const c of this.confetti) {
       ctx.save();
       ctx.translate(c.x, c.y);
@@ -910,6 +1038,126 @@ export class BabyLife {
     ctx.restore();
   }
 
+
+  private drawFlakes(ctx: CanvasRenderingContext2D, kind: string): void {
+    if (!this.flakes.length) return;
+    ctx.save();
+    if (kind === 'snow') {
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeStyle = 'rgba(120,150,190,0.6)';
+      ctx.lineWidth = 1.2;
+      for (const f of this.flakes) {
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = 'rgba(120,180,255,0.75)';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      for (const f of this.flakes) {
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        ctx.lineTo(f.x + 4, f.y - 18);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Knitted winter hat (cold days): same footing as the Santa hat. */
+  private drawBeanie(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
+    // dome
+    ctx.beginPath();
+    ctx.moveTo(-132, 0);
+    ctx.bezierCurveTo(-136, -150, 136, -150, 132, 0);
+    ctx.closePath();
+    ctx.fillStyle = '#3a8fd8';
+    ctx.fill();
+    ctx.stroke();
+    // knit ribs
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 6;
+    for (let i = -6; i <= 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 20, 4);
+      ctx.quadraticCurveTo(i * 14, -60, i * 6, -120);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // folded brim with a stripe
+    ctx.beginPath();
+    ctx.roundRect(-140, -16, 280, 38, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.fillStyle = '#e94b4b';
+    ctx.fillRect(-136, -2, 272, 9);
+    // pompom
+    ctx.beginPath();
+    ctx.arc(0, -118, 24, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Scarf around the neck on cold days, one end hanging on his chest. */
+  private drawScarf(ctx: CanvasRenderingContext2D): void {
+    const [mx] = this.spec!.face.mouth;
+    ctx.save();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#e94b4b';
+    // hanging end (drawn first, under the wrap)
+    ctx.beginPath();
+    ctx.moveTo(mx + 22, 372);
+    ctx.lineTo(mx + 58, 372);
+    ctx.lineTo(mx + 62, 446);
+    ctx.lineTo(mx + 28, 448);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 3; i++) ctx.fillRect(mx + 27 + i * 0.6, 392 + i * 18, 33, 7);
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      ctx.moveTo(mx + 31 + k * 9, 448);
+      ctx.lineTo(mx + 31 + k * 9, 458);
+    }
+    ctx.stroke();
+    // the wrap around the neck
+    ctx.beginPath();
+    ctx.moveTo(mx - 74, 350);
+    ctx.quadraticCurveTo(mx, 372, mx + 74, 350);
+    ctx.lineTo(mx + 78, 374);
+    ctx.quadraticCurveTo(mx, 398, mx - 78, 374);
+    ctx.closePath();
+    ctx.fillStyle = '#e94b4b';
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    for (let i = -3; i <= 3; i++) {
+      ctx.save();
+      ctx.translate(mx + i * 24, 372);
+      ctx.rotate(0.5);
+      ctx.fillRect(-4, -30, 8, 60);
+      ctx.restore();
+    }
+    ctx.restore();
+    ctx.restore();
+  }
 
   private drawPartyHat(ctx: CanvasRenderingContext2D, x: number, y: number): void {
     ctx.save();
@@ -1007,16 +1255,16 @@ export class BabyLife {
   drawHeldProps(ctx: CanvasRenderingContext2D, box: number): void {
     if (!this.spec) return;
     const a = this.act;
-    if (a?.kind !== 'bottle' && a?.kind !== 'rattle') return;
+    if (a?.kind !== 'bottle' && a?.kind !== 'rattle' && a?.kind !== 'water') return;
     ctx.save();
     this.tr(ctx, box);
-    if (a.kind === 'bottle') this.drawBottle(ctx, a.t);
+    if (a.kind === 'bottle' || a.kind === 'water') this.drawBottle(ctx, a.t, a.dur, a.kind === 'water');
     else this.drawRattle(ctx, a.t);
     ctx.restore();
   }
 
-  private drawBottle(ctx: CanvasRenderingContext2D, t: number): void {
-    const b = this.bottlePose(t);
+  private drawBottle(ctx: CanvasRenderingContext2D, t: number, dur = DUR.bottle, water = false): void {
+    const b = this.bottlePose(t, dur);
     ctx.save();
     ctx.translate(b.top[0], b.top[1]);
     ctx.lineWidth = 4;
@@ -1033,7 +1281,7 @@ export class BabyLife {
     // collar
     ctx.beginPath();
     ctx.roundRect(-24, 20, 48, 18, 6);
-    ctx.fillStyle = '#7ec8f0';
+    ctx.fillStyle = water ? '#7ee081' : '#7ec8f0';
     ctx.fill();
     ctx.stroke();
     // body with milk
@@ -1043,7 +1291,7 @@ export class BabyLife {
     ctx.fill();
     ctx.save();
     ctx.clip();
-    ctx.fillStyle = '#fffdf2';
+    ctx.fillStyle = water ? '#9fd8ff' : '#fffdf2';
     const top = 36 + 104 * (1 - b.amount);
     ctx.fillRect(-24, top, 48, 140 - top);
     ctx.restore();
@@ -1220,12 +1468,12 @@ export class BabyLife {
       let lines = b.lines;
       if (b.kind === 'age') {
         const al = this.spec?.born ? ageLines(this.spec.born) : [];
-        lines = al.length ? ['🎂 عمر مازن', ...al] : ['🎂'];
+        lines = al.length ? [tr('🎂 عمر مازن', '🎂 Возраст Мазена'), ...al] : ['🎂'];
       }
       const fs = b.kind === 'stats' ? 30 : 32;
 
       ctx.font = `bold ${fs}px "Segoe UI", "Noto Naskh Arabic", Tahoma, sans-serif`;
-      ctx.direction = 'rtl';
+      ctx.direction = babyBus.lang === 'ru' ? 'ltr' : 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       let w = 0;

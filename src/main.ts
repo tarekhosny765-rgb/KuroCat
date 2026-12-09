@@ -4655,6 +4655,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Baby + crocodile skin: tray actions ("👶 مازن" menu) and the microphone that hears his name.
+  babyBus.lang = 'ru'; // the PC shows the baby's bubbles in Russian, the phone app in Arabic
   babyBus.onWake = () => engine?.babyWake();
   runBabyEars(() => catAudio.isPlayingAny(), () => babyBus.earsSpec);
   await listen<string>('baby-action', (ev) => {

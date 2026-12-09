@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod baby_update;
 mod bubble_headroom;
 mod cats;
 mod companion_hooks;
@@ -10959,7 +10960,9 @@ pub fn run() {
             start_storage_watcher(handle.clone());
             #[cfg(windows)]
             win_start_single_instance_wake_listener(handle.clone());
-            updater::start_background_update_checker(handle.clone());
+            // Mazen build: no upstream KuroCat update prompts (they would replace the custom build);
+            // the baby skin updates itself from Tarek's Drive folder instead.
+            baby_update::start(handle.clone());
             std::thread::spawn(|| {
                 companion_hooks::repair_legacy_companion_hooks_on_startup();
             });

@@ -1,7 +1,7 @@
 // Shared event hub for the baby + crocodile skin: menu actions, keyboard stats, what the baby "hears",
 // and the per-day counters. No Tauri imports so the Android build can use it too.
 
-export type BabyAction = 'bottle' | 'biscuit' | 'rattle' | 'ball' | 'photos' | 'stats' | 'ears' | 'age';
+export type BabyAction = 'bottle' | 'biscuit' | 'rattle' | 'ball' | 'photos' | 'stats' | 'ears' | 'age' | 'prayer' | 'weather';
 export type EarEvent = 'voice' | 'clap' | 'name';
 export type StatKey = 'laughs' | 'babbles' | 'cries' | 'naps' | 'feeds' | 'names' | 'claps';
 
@@ -18,6 +18,8 @@ function safeSet(k: string, v: string): void {
 }
 
 class BabyBus {
+  /** language of the bubbles: Arabic on the phone, Russian on the PC (set by main.ts) */
+  lang: 'ar' | 'ru' = 'ar';
   /** true while a skin with `life` is on screen (the mic only runs then). */
   lifeActive = false;
   /** set by the renderer each frame: it is night (pyjamas, sleeps sooner). */
@@ -32,6 +34,13 @@ class BabyBus {
   /** name templates of the active skin (set by BabyLife) */
   earsSpec: import('./babyEars').EarsSpec | null = null;
   earsError = '';
+  /** photos added on the device itself (Android gallery picker), as data URLs */
+  extraPhotos: string[] = [];
+  extraPhotosVersion = 0;
+  setExtraPhotos(list: string[]): void {
+    this.extraPhotos = list.slice();
+    this.extraPhotosVersion++;
+  }
 
   private actions: BabyAction[] = [];
   private ears: { kind: EarEvent; at: number }[] = [];
@@ -42,7 +51,7 @@ class BabyBus {
   lastKeyAt = 0;
 
   action(a: string): void {
-    const ok: BabyAction[] = ['bottle', 'biscuit', 'rattle', 'ball', 'photos', 'stats', 'ears', 'age'];
+    const ok: BabyAction[] = ['bottle', 'biscuit', 'rattle', 'ball', 'photos', 'stats', 'ears', 'age', 'prayer', 'weather'];
     if (!ok.includes(a as BabyAction)) return;
     if (a === 'ears') {
       this.earsEnabled = !this.earsEnabled;

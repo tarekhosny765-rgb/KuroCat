@@ -1,15 +1,17 @@
 // Phone runtime for the baby + crocodile pet. Uses the same sprite renderer as the PC build.
 import { PlazaSprite2DRenderer } from './renderer';
-import { phoneAudio } from './audio';
+import { phoneAudio, catAudio } from './audio';
+import { babyBus } from './babyBus';
+import { runBabyEars } from './babyEars';
 
 declare const SPEC: any;
 declare const AndroidPet: { ready(): void } | undefined;
 
 // Logical scene (same coordinates as the PC renderer) and the part of it shown in the phone window.
-const VX = 78, VY = 22, VW = 264, VH = 284;
+const VX = 78, VY = -14, VW = 264, VH = 320;
 const CAT = { catCenterX: 210, catTopY: 50, catBaseY: 280, catHeight: 210, kbCenterY: 280, kbHeight: 70 };
 const KB = { x: 96, y: 239, w: 228, h: 56, rows: 3, cols: 10, r: 9 };
-const SLEEP_AFTER = 45; // seconds without touching → sleep (pacifier comes first, at 6 s)
+const sleepAfter = () => (babyBus.night ? 20 : 45); // seconds without touching → sleep (pacifier comes first, at 6 s)
 
 const r = new PlazaSprite2DRenderer();
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -47,6 +49,13 @@ function wake(): void {
   st.lastInput = performance.now();
   phoneAudio.resume();
 }
+babyBus.onWake = wake;
+(window as any).babyAction = (a: string) => babyBus.action(a);
+(window as any).setExtraPhotos = (list: string[]) => babyBus.setExtraPhotos(Array.isArray(list) ? list : []);
+(window as any).setEars = (on: boolean) => {
+  babyBus.earsEnabled = !!on;
+  try { localStorage.setItem('baby-ears', on ? 'on' : 'off'); } catch { /* */ }
+};
 
 // Called from Android: kind = down | pet | drag | up | tap | shake ; nx, ny = finger position in the window (0..1).
 (window as any).touch = (kind: string, nx: number, ny: number, vx = 0) => {
@@ -68,6 +77,7 @@ function wake(): void {
       const c = keyCenter(k);
       if (c.x < CAT.catCenterX) { st.keyL = c; st.tapL = 0.2; } else { st.keyR = c; st.tapR = 0.2; }
       st.keyFlash.push({ ...k, until: now() + 0.18 });
+      babyBus.key(65);
     } else {
       st.boop = 1;
       phoneAudio.play('babble', true);
@@ -107,7 +117,9 @@ function frame(): void {
   const crying = phoneAudio.time('cry');
   const cryLeft = crying === null ? 0 : phoneAudio.duration('cry') - crying;
   st.dizzy = crying !== null && cryLeft > 0.4 ? 1 : Math.max(0, st.dizzy - dt * 1.5);
-  st.sleep += ((idle > SLEEP_AFTER ? 1 : 0) - st.sleep) * k(idle > SLEEP_AFTER ? 0.8 : 6);
+  if (tms < babyBus.busyUntil) st.lastInput = Math.max(st.lastInput, tms - 1000);
+  const sa = sleepAfter();
+  st.sleep += ((idle > sa ? 1 : 0) - st.sleep) * k(idle > sa ? 0.8 : 6);
   st.swing += (st.swingTarget - st.swing) * k(8);
   st.tapL = Math.max(0, st.tapL - dt); st.tapR = Math.max(0, st.tapR - dt);
   if (t > st.cursorUntil) st.cursor = null;
@@ -151,7 +163,8 @@ function frame(): void {
   r.renderBody(ctx, state);
   drawKeyboard();
   r.renderPaws(ctx, state);
-  setTimeout(() => requestAnimationFrame(frame), st.sleep > 0.9 ? 60 : 0); // calmer frame rate while asleep
+  const calm = st.sleep > 0.9 && !r.lifeWantsFrames();
+  setTimeout(() => requestAnimationFrame(frame), calm ? 60 : 0); // calmer frame rate while asleep
 }
 
 async function start(): Promise<void> {
@@ -162,6 +175,7 @@ async function start(): Promise<void> {
   await new Promise<void>((res) => { const w = () => (ready >= need ? res() : setTimeout(w, 30)); w(); });
   try { await phoneAudio.init(); } catch (e) { console.log('audio init failed', e); }
   requestAnimationFrame(frame);
+  runBabyEars(() => catAudio.isPlayingAny(), () => babyBus.earsSpec);
   try { AndroidPet?.ready(); } catch { /* not on Android */ }
 }
 void start();

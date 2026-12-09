@@ -9,8 +9,8 @@ android {
         applicationId = "com.tarek.babycroc"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 6
+        versionName = "3.0"
     }
     signingConfigs {
         create("release") {

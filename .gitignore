@@ -21,3 +21,6 @@ android/app/src/main/assets/web/
 *.keystore
 *.apk
 *.aab
+android-baby/app-project/app/src/main/assets/folder.txt
+android-baby/app-project/app/src/main/assets/spec.js
+android-baby/app-project/app/src/main/assets/pet.js
