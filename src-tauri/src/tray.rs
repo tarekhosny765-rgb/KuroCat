@@ -360,6 +360,21 @@ fn build_tray_menu(
         !crate::cats::is_non_cat_breed(&initial.cat_breed),
         None::<&str>,
     )?;
+    let baby_items: Vec<MenuItem<Wry>> = [
+        ("baby:bottle", "🍼 رضّعه ببرونة"),
+        ("baby:biscuit", "🍪 اديله بسكوتة"),
+        ("baby:rattle", "🪇 اديله الشخشيخة"),
+        ("baby:ball", "⚽ العب معاه بالكورة"),
+        ("baby:photos", "📷 صور مازن"),
+        ("baby:age", "🎂 عمر مازن"),
+        ("baby:stats", "📊 عداد النهارده"),
+        ("baby:ears", "👂 سماع اسمه (تشغيل / إيقاف)"),
+    ]
+    .iter()
+    .map(|(id, label)| MenuItem::with_id(app, *id, *label, true, None::<&str>))
+    .collect::<tauri::Result<Vec<_>>>()?;
+    let baby_refs: Vec<&dyn IsMenuItem<Wry>> = baby_items.iter().map(|m| m as &dyn IsMenuItem<Wry>).collect();
+    let baby_menu = Submenu::with_items(app, "👶 مازن", true, &baby_refs)?;
     let toggle_show = MenuItem::with_id(app, "toggle_show", t(lang, "tray.toggle_show"), true, None::<&str>)?;
     let pause_guard_label = if initial.pause_hotkey.is_empty() {
         t(lang, "tray.pause_guard")
@@ -947,6 +962,7 @@ fn build_tray_menu(
         app,
         &[
             &open_menu,
+            &baby_menu,
             &feed_treat,
             &toggle_show,
             &click_through,
@@ -969,6 +985,7 @@ fn build_tray_menu(
         app,
         &[
             &open_menu,
+            &baby_menu,
             &feed_treat,
             &toggle_show,
             &click_through,
@@ -1357,6 +1374,13 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
         .on_menu_event(move |app, event| {
             let state = app.state::<AppState>();
             let id = event.id().as_ref();
+            if let Some(action) = id.strip_prefix("baby:") {
+                if !state.paused_guard.load(std::sync::atomic::Ordering::SeqCst) {
+                    set_pet_visible(app, true);
+                }
+                let _ = app.emit("baby-action", action.to_string());
+                return;
+            }
             if let Some(breed_id) = id.strip_prefix("breed_id:") {
                 apply_breed_and_save(app, breed_id);
                 return;

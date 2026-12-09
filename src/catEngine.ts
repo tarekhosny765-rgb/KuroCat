@@ -39,6 +39,7 @@ import { computeBodySpotTransform, computeDesktop2DViewportTransform } from './c
 import { drawGoldenCrown2D } from './fishing2dCrown';
 import { drawSantaHat2D } from './knitting2dSantaHat';
 import { PlazaSprite2DRenderer } from './plazaSprite2dRenderer';
+import { babyBus } from './babyBus';
 import type { Sprite2DPeripheralTheme, Sprite2DSpec } from './wardrobeTypes';
 
 export const LOGICAL_W = 420;
@@ -3644,6 +3645,11 @@ export class KuroCatEngine {
     return 0.35 + 0.65 * u;
   }
 
+  /** Baby skin: wake up (heard his name, menu action). */
+  public babyWake(): void {
+    this.wakeCat(performance.now(), 'gentle');
+  }
+
   public onKeyDown(vk: number, repeat = false, fromDirectClick = false, synthetic = false): void {
     if (this.fishing2dHook) return;
     if (this.privacyMode) {
@@ -3653,6 +3659,7 @@ export class KuroCatEngine {
     const now = performance.now();
     const spec = resolveKeyByVk(vk, this.keyboardLayout);
     if (!spec) return;
+    if (!repeat && !synthetic) babyBus.key(vk);
     if (fromDirectClick && !repeat) {
       // User clicked a key directly on KuroCat's desktop keyboard: free the left paw from the mouse
       // so both paws and tail animate naturally just like real typing.
@@ -4561,7 +4568,7 @@ export class KuroCatEngine {
     // Interactive "喂猫条" (Churu squeeze-tube treat) 2D state machine
     this.updateTreatState2D(dt, now);
 
-    const sleepAfterMs = this.embedded ? 20_000 : 28_000;
+    const sleepAfterMs = this.embedded ? 20_000 : babyBus.night && this.plazaSprite2d.isActive() ? 15_000 : 28_000;
     const idleMs = now - this.lastInputAt;
     const blockingSleep =
       this.agentThinking ||
@@ -4571,6 +4578,7 @@ export class KuroCatEngine {
       boopActive ||
       chinActive ||
       this.treatActive ||
+      now < babyBus.busyUntil ||
       this.petEnergy >= 0.15 ||
       (this.pad.enabled && this.pad.points.length > 0) ||
       (this.idleAct !== null && ['doze', 'yawn', 'stretch', 'groom', 'knead'].includes(this.idleAct.kind));
@@ -5937,6 +5945,7 @@ export class KuroCatEngine {
 
     if (this.plazaSprite2d.isActive()) {
       const now = performance.now();
+      if (now < babyBus.busyUntil || this.plazaSprite2d.lifeWantsFrames()) this.wakeAction(now);
       const peekP = Math.max(0, Math.min(1, this.peekAmount));
 
       let leftTapTarget = 0;

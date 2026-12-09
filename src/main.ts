@@ -11,6 +11,8 @@ import {
 } from './tailKeyTypes';
 import type { KuroCatEngine, PeekEdge } from './catEngine';
 import { catAudio } from './audio';
+import { babyBus } from './babyBus';
+import { runBabyEars } from './babyEars';
 import {
   AgentCompanionController,
   computeAgentBubbleAnchor,
@@ -4650,6 +4652,14 @@ async function bootstrap(): Promise<void> {
   await listen('kuro-open-tail-picker', () => {
     setHoverFadeState(false, true);
     void openTailPicker();
+  });
+
+  // Baby + crocodile skin: tray actions ("👶 مازن" menu) and the microphone that hears his name.
+  babyBus.onWake = () => engine?.babyWake();
+  runBabyEars(() => catAudio.isPlayingAny(), () => babyBus.earsSpec);
+  await listen<string>('baby-action', (ev) => {
+    setHoverFadeState(false, true);
+    babyBus.action(String(ev.payload ?? ''));
   });
 
   await listen<{ action?: string; flavor?: string }>('kuro-treat-feed', (ev) => {

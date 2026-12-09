@@ -1425,6 +1425,34 @@ fn win_apply_webview_low_memory(win: &tauri::WebviewWindow) {
     });
 }
 
+/// Lets the pet window use the microphone (the baby turns when he hears his name) without a WebView2 prompt.
+#[cfg(windows)]
+fn win_allow_microphone(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|wv| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        };
+        use webview2_com::PermissionRequestedEventHandler;
+        unsafe {
+            if let Ok(core) = wv.controller().CoreWebView2() {
+                let mut token: i64 = 0;
+                let _ = core.add_PermissionRequested(
+                    &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                        let Some(args) = args else { return Ok(()) };
+                        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                        args.PermissionKind(&mut kind)?;
+                        if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                );
+            }
+        }
+    });
+}
+
 fn schedule_side_menu_idle_destroy(app: AppHandle) {
     let gen = app
         .state::<AppState>()
@@ -10737,6 +10765,8 @@ pub fn run() {
 
                 #[cfg(windows)]
                 win_apply_webview_low_memory(&win);
+                #[cfg(windows)]
+                win_allow_microphone(&win);
                 #[cfg(target_os = "macos")]
                 macos_window::apply_webview_low_memory(&win);
                 #[cfg(target_os = "linux")]

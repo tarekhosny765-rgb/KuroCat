@@ -1,5 +1,6 @@
 import type { Sprite2DLayerKey, Sprite2DSpec } from './wardrobeTypes';
 import { catAudio } from './audio';
+import { BabyLife, type LifeFace } from './babyLife';
 
 export interface PlazaSprite2DFrameState {
   dt: number;
@@ -96,6 +97,7 @@ export class PlazaSprite2DRenderer {
   private cryAmt = 0;
   private homeHold = 0;
   private pacAmt = 0;
+  private life = new BabyLife();
   private specSig = '';
   private images = new Map<Sprite2DLayerKey, HTMLImageElement>();
   private onImageReady: (() => void) | null = null;
@@ -112,6 +114,11 @@ export class PlazaSprite2DRenderer {
 
   public setOnImageReady(cb: (() => void) | null): void {
     this.onImageReady = cb;
+  }
+
+  /** Baby skin: true while an activity / bubble / croc bite is animating (engine keeps full frame rate). */
+  public lifeWantsFrames(): boolean {
+    return !!this.spec?.life && this.life.wantsFrames();
   }
 
   public isActive(): boolean {
@@ -131,6 +138,7 @@ export class PlazaSprite2DRenderer {
         this.mouseBlend = 0;
         this.mousePress = 0;
       }
+      this.life.setSpec(null);
       return;
     }
 
@@ -138,6 +146,7 @@ export class PlazaSprite2DRenderer {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => `${k}:${v?.assetId || ''}:${v?.dataUrl ? v.dataUrl.length : v?.url || ''}`)
       .join('|');
+    this.life.setSpec(spec.life);
     if (sig === this.specSig && this.spec) {
       this.spec = spec;
       return;
@@ -278,6 +287,8 @@ export class PlazaSprite2DRenderer {
         : 0;
     const thinkPhase = state.thinkPhase ?? 0;
 
+    const lb = this.life.body();
+    const lifeK = boxSize / (this.spec?.life?.canvas ?? 620);
     const cx = state.catCenterX + state.purrShift + bodyShiftX;
     const cy =
       (this.shouldShowKeyboard() ? kbTop - boxSize * 0.26 : state.catTopY + state.catHeight * 0.52) +
@@ -285,7 +296,8 @@ export class PlazaSprite2DRenderer {
       boopLift +
       scruffLift +
       this.mousePress * 1.5 -
-      Math.sin(thinkPhase) * 1.6 * thinkAmt;
+      Math.sin(thinkPhase) * 1.6 * thinkAmt +
+      lb.dy * lifeK;
     const sleepSway = Math.sin(this.breathPhase * 0.5) * 0.022 * clampNum(state.sleepAmount, 0, 1);
     const rot =
       sleepSway +
@@ -293,14 +305,15 @@ export class PlazaSprite2DRenderer {
       state.scruffSwing * 0.24 * Math.max(0.25, state.scruffAmount) +
       (this.rightTap - this.leftTap) * 0.028 -
       this.mouseBlend * (this.spec?.armReach ? 0.09 : 0.055) +
-      (0.055 + Math.sin(thinkPhase) * 0.024) * thinkAmt;
+      (0.055 + Math.sin(thinkPhase) * 0.024) * thinkAmt +
+      lb.rot;
 
     return {
       cx,
       cy,
       boxSize,
-      sx,
-      sy,
+      sx: sx * lb.scale,
+      sy: sy * lb.scale,
       rot,
       mouseDxTotal,
       mouseDyTotal,
@@ -356,6 +369,9 @@ export class PlazaSprite2DRenderer {
     const maxStretch = clampNum(spec.armReach.maxStretch ?? 1.5, 1, 2.5);
     const maxRad = (clampNum(spec.armReach.maxDeg ?? 60, 5, 90) * Math.PI) / 180;
     const mouseOn = this.mouseBlend > 0.25 && this.homeHold < 0.5;
+    const g = spec.life ? this.life.arms() : { w: 0, L: null, R: null };
+    const lifeK = box / (spec.life?.canvas ?? 620);
+    const night = !!spec.life && this.life.night && !state.privacyMode;
 
     const side = (
       key: 'leftPaw' | 'rightPaw',
@@ -364,6 +380,7 @@ export class PlazaSprite2DRenderer {
       pos: { x: number; y: number } | undefined,
       grabsMouse: boolean,
       current: number,
+      gesture: [number, number] | null,
     ): number => {
       const ref = spec.layers[key];
       const active = (tap > 0.25 || grabsMouse) && !!pos && state.sleepAmount < 0.45 && !state.privacyMode;
@@ -388,8 +405,23 @@ export class PlazaSprite2DRenderer {
         const limit = grabsMouse ? Math.max(maxStretch, 1.3) : maxStretch;
         stretch = 1 + (clampNum(Math.hypot(tx, ty) / rLen, 0.85, limit) - 1) * w;
       }
-      const useKey: Sprite2DLayerKey =
-        !grabsMouse && tap > 0.35 && this.images.has(downKey) ? downKey : key;
+      if (gesture && g.w > 0.001) {
+        // activity pose (clapping, rubbing eyes, holding the bottle...): free rotation around the elbow
+        const gx = gesture[0] * lifeK - box / 2 - px;
+        const gy = gesture[1] * lifeK - box / 2 - py;
+        let gth = Math.atan2(gy, gx) - Math.atan2(ry, rx);
+        while (gth > Math.PI) gth -= Math.PI * 2;
+        while (gth < -Math.PI) gth += Math.PI * 2;
+        const gst = clampNum(Math.hypot(gx, gy) / rLen, 0.72, 1.3);
+        theta = theta * (1 - g.w) + gth * g.w;
+        stretch = stretch * (1 - g.w) + gst * g.w;
+      }
+      const down = !grabsMouse && tap > 0.35 && g.w < 0.5;
+      let useKey: Sprite2DLayerKey = down && this.images.has(downKey) ? downKey : key;
+      if (night) {
+        const pj = `${useKey}PJ` as Sprite2DLayerKey;
+        if (this.images.has(pj)) useKey = pj;
+      }
       const img = this.images.get(useKey);
       if (img) {
         const beta = Math.atan2(-rx, ry);
@@ -406,8 +438,8 @@ export class PlazaSprite2DRenderer {
       return w;
     };
 
-    this.reachL = side('leftPaw', 'leftPawDown', this.leftTap, state.leftPawPos, mouseOn, this.reachL);
-    this.reachR = side('rightPaw', 'rightPawDown', this.rightTap, state.rightPawPos, false, this.reachR);
+    this.reachL = side('leftPaw', 'leftPawDown', this.leftTap, state.leftPawPos, mouseOn && g.w < 0.5, this.reachL, g.L);
+    this.reachR = side('rightPaw', 'rightPawDown', this.rightTap, state.rightPawPos, false, this.reachR, g.R);
     return true;
   }
 
@@ -577,9 +609,68 @@ export class PlazaSprite2DRenderer {
     }
   }
 
+  /** Faces asked for by the baby's activities (eating, yawning, frowning, sneezing...). */
+  private drawLifeFace(ctx: CanvasRenderingContext2D, box: number, face: LifeFace, state: PlazaSprite2DFrameState): void {
+    const has = (k: Sprite2DLayerKey) => this.images.has(k);
+    switch (face) {
+      case 'happy': {
+        const gt = catAudio.getGiggleTime?.() ?? null;
+        const level = gt !== null ? this.envLevel(this.spec?.laughMouth, gt, state.dt) : 1;
+        if (gt !== null && level < 0.22 && has('happyClosed')) this.drawLayer(ctx, 'happyClosed', box);
+        else this.drawLayer(ctx, 'happy', box);
+        break;
+      }
+      case 'sleepy':
+        this.drawLayer(ctx, 'sleep', box);
+        break;
+      case 'yawn':
+        this.drawLayer(ctx, 'sleep', box);
+        this.drawLayer(ctx, 'mouthWide', box, 0, 0, box * 0.006);
+        break;
+      case 'frown':
+        if (has('frown')) this.drawLayer(ctx, 'frown', box);
+        break;
+      case 'suck':
+        if (state.blinkProgress > 0.45) this.drawLayer(ctx, 'blink', box);
+        this.drawLayer(ctx, 'mouthPucker', box);
+        break;
+      case 'chew':
+        if (Math.floor(this.guardClock * 8) % 2 === 0) this.drawLayer(ctx, 'mouthClosed', box);
+        else this.drawLayer(ctx, 'mouthPucker', box);
+        break;
+      case 'bite':
+        this.drawLayer(ctx, 'mouthWide', box);
+        break;
+      case 'ahh':
+        this.drawLayer(ctx, 'blink', box);
+        this.drawLayer(ctx, 'mouthWide', box);
+        break;
+      case 'choo':
+        if (has('happyClosed')) this.drawLayer(ctx, 'happyClosed', box);
+        else this.drawLayer(ctx, 'blink', box);
+        break;
+      case 'surprised':
+        this.drawLayer(ctx, 'mouthPucker', box);
+        break;
+      default:
+        break;
+    }
+  }
+
   /** Layer 1 (behind keyboard): tail, base body, cursor-tracking eyes, expressions & overlay. */
   public renderBody(ctx: CanvasRenderingContext2D, state: PlazaSprite2DFrameState): void {
     if (!this.spec) return;
+    if (this.spec.life) {
+      // cursor in the 620-px layer canvas of the previous frame (for the crocodile's bites)
+      let cur: [number, number] | null = null;
+      const lt = this.lastTransform;
+      if (lt && typeof state.cursorX === 'number' && typeof state.cursorY === 'number') {
+        const l = this.toLocal(state.cursorX, state.cursorY, lt);
+        const k = (this.spec.life.canvas ?? 620) / lt.boxSize;
+        cur = [l.x * k + (this.spec.life.canvas ?? 620) / 2, l.y * k + (this.spec.life.canvas ?? 620) / 2];
+      }
+      this.life.update(state, cur, this.cryAmt > 0.3 && (state.dizzyAmount ?? 0) > 0.05);
+    }
     const tf = this.computeTransform(state);
     this.lastTransform = tf;
 
@@ -588,8 +679,15 @@ export class PlazaSprite2DRenderer {
     ctx.rotate(tf.rot);
     ctx.scale(tf.sx, tf.sy);
 
+    const life = this.spec.life ? this.life : null;
+    life?.drawBehind(ctx, tf.boxSize);
     this.drawLayer(ctx, 'tail', tf.boxSize, Math.sin(this.tailPhase) * 9);
+    ctx.save();
+    if (life && this.images.has('crocJaw')) life.clipOutJaw(ctx, tf.boxSize);
     this.drawLayer(ctx, 'base', tf.boxSize);
+    ctx.restore();
+    if (life?.night && !state.privacyMode) this.drawLayer(ctx, 'pajama', tf.boxSize);
+    life?.drawJaw(ctx, tf.boxSize, this.images.get('crocJaw'));
     this.drawGuard(ctx, state, tf);
     this.drawLayer(
       ctx,
@@ -605,6 +703,8 @@ export class PlazaSprite2DRenderer {
       this.drawLayer(ctx, 'privacy', tf.boxSize);
     } else if (crying) {
       this.drawCry(ctx, tf.boxSize);
+    } else if (life && life.face()) {
+      this.drawLifeFace(ctx, tf.boxSize, life.face(), state);
     } else if (state.sleepAmount > 0.45 && this.images.has('sleep')) {
       this.drawLayer(ctx, 'sleep', tf.boxSize);
       // Breathing: little "o" on the inhale, relaxed closed mouth on the exhale.
@@ -649,7 +749,8 @@ export class PlazaSprite2DRenderer {
       this.drawLayer(ctx, 'blink', tf.boxSize);
     }
 
-    this.drawPacifier(ctx, state, tf.boxSize, crying);
+    this.drawPacifier(ctx, state, tf.boxSize, crying || !!life?.pacifierOut());
+    life?.drawFront(ctx, tf.boxSize, state.sleepAmount);
     this.drawLayer(ctx, 'overlay', tf.boxSize);
     ctx.restore();
   }
@@ -665,6 +766,7 @@ export class PlazaSprite2DRenderer {
     ctx.scale(tf.sx, tf.sy);
 
     if (this.spec.armReach && this.renderReachingPaws(ctx, state, tf)) {
+      if (this.spec.life) this.life.drawProps(ctx, tf.boxSize);
       ctx.restore();
       return;
     }

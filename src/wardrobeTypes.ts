@@ -33,7 +33,14 @@ export type Sprite2DLayerKey =
   | 'pacifierHang'
   | 'pacifierMouth'
   | 'happyClosed'
-  | 'mouthPucker';
+  | 'mouthPucker'
+  | 'pajama'
+  | 'leftPawPJ'
+  | 'rightPawPJ'
+  | 'leftPawDownPJ'
+  | 'rightPawDownPJ'
+  | 'frown'
+  | 'crocJaw';
 
 export interface Sprite2DLayerRef {
   assetId: string;
@@ -122,6 +129,8 @@ export interface Sprite2DSpec {
   cryMouth?: { fps: number; env: number[] };
   /** Pacifier on a clip chain: hangs on the chest while busy, goes into the mouth after `idleSec` without input. */
   pacifier?: { idleSec?: number };
+  /** Baby + crocodile extras: reactions, toys, feeding, occasions (see babyLife.ts). */
+  life?: import('./babyLife').BabyLifeSpec;
   /**
    * Guardian sidekick (e.g. a plush crocodile): its pupil layer (crocPupil) follows the cursor, and it turns angry
    * (crocAngry + crocAngryFx fade in) while the cursor is near the character's head. Positions are fractions of the box.
