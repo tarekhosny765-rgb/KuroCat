@@ -4160,3 +4160,8 @@ html.win7-ulw-mode .interact-mode-tile {
 .baby-btn:active {
   transform: scale(0.97);
 }
+
+/* Mazen build: hide everything in the menu that is not about Mazen */
+.mz-hide {
+  display: none !important;
+}

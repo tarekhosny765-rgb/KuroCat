@@ -607,11 +607,15 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
     cat.emoji && displayName.startsWith(cat.emoji)
       ? displayName.slice(cat.emoji.length).trimStart()
       : displayName;
-  return `${emoji} KuroCat · ${bareName}`;
+  void emoji;
+  void bareName;
+  return '👶 Мазен и крокодил'; // Mazen build: the menu is only about Mazen
 }
 
 function switchTab(nextTab: MenuTabId): void {
-  activeTab = nextTab;
+  // Mazen build: one page only (the tab bar is hidden), everything else stays out of sight
+  void nextTab;
+  activeTab = 'appearance';
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     const isActive = btn.dataset.tab === activeTab;
     btn.classList.toggle('active', isActive);
