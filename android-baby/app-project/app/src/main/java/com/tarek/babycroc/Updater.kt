@@ -77,7 +77,7 @@ object Updater {
             if (!folder.matches(Regex("[A-Za-z0-9_-]{10,}"))) return false
             val html = get("https://drive.google.com/embeddedfolderview?id=$folder", 2_000_000)?.toString(Charsets.UTF_8) ?: return false
             p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
-            val rx = Regex("""id="entry-([A-Za-z0-9_-]+)".*?flip-entry-title">\s*${Regex.escape(PREFIX)}(\d+)\.js\s*<""", RegexOption.DOT_MATCHES_ALL)
+            val rx = Regex("""id="entry-([A-Za-z0-9_-]+)"(?:(?!id="entry-).)*?flip-entry-title">\s*${Regex.escape(PREFIX)}(\d+)\.js\s*<""", RegexOption.DOT_MATCHES_ALL)
             var best: Pair<String, Int>? = null
             for (m in rx.findAll(html)) {
                 val n = m.groupValues[2].toIntOrNull() ?: continue
