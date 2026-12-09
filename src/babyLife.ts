@@ -124,11 +124,16 @@ function plural(n: number, one: string, two: string, few: string, many: string):
 export function ageLines(bornIso: string, now = new Date()): string[] {
   const born = new Date(bornIso);
   if (isNaN(born.getTime()) || now < born) return [];
-  let months = (now.getFullYear() - born.getFullYear()) * 12 + (now.getMonth() - born.getMonth());
-  const anchor = (m: number) => {
-    const d = new Date(born.getTime());
-    d.setMonth(born.getMonth() + m);
-    return d;
+  // Count calendar months in the birth place's own time zone (taken from the ISO offset),
+  // so the age reads the same on a phone in Cairo, Moscow or Khanty-Mansiysk, DST or not.
+  const m = /([+-])(\d\d):?(\d\d)$/.exec(bornIso);
+  const off = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) * 60000 : 0;
+  const b = new Date(born.getTime() + off), n = new Date(now.getTime() + off);
+  let months = (n.getUTCFullYear() - b.getUTCFullYear()) * 12 + (n.getUTCMonth() - b.getUTCMonth());
+  const anchor = (k: number) => {
+    const d = new Date(b.getTime());
+    d.setUTCMonth(b.getUTCMonth() + k);
+    return new Date(d.getTime() - off);
   };
   while (months > 0 && anchor(months) > now) months--;
   const from = anchor(months);
