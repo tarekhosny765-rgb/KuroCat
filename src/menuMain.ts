@@ -1,7 +1,7 @@
 import './style.css';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from './tailKeyTypes';
 import { DEFAULT_BUILTIN_CATS, isNonCatBreedId, type CatSkinConfig } from './catSkins';
 import {
@@ -625,8 +625,39 @@ function switchTab(nextTab: MenuTabId): void {
   }
 }
 
+let babyUpdateBusy = false;
+const babyFooter = (): boolean => true;
+async function babyCheckUpdate(): Promise<void> {
+  if (babyUpdateBusy) return;
+  babyUpdateBusy = true;
+  const hint = document.getElementById('update-hint');
+  if (hint) hint.textContent = 'Ищу обновление Мазена…';
+  try {
+    const r = await invoke<string>('baby_check_update');
+    if (hint) {
+      if (r.startsWith('updated:')) hint.textContent = `Мазен обновлён (v${r.slice(8)}), перезапуск…`;
+      else if (r.startsWith('latest:')) hint.textContent = `У Мазена последняя версия (v${r.slice(7)})`;
+      else hint.textContent = 'Нет данных об обновлениях';
+    }
+  } catch {
+    if (hint) hint.textContent = 'Нет интернета — попробуй позже';
+  }
+  window.setTimeout(() => {
+    babyUpdateBusy = false;
+    renderFooterUpdateState();
+  }, 5000);
+}
+
 function renderFooterUpdateState(customLabel?: string, ready = false): void {
   const hint = document.getElementById('update-hint');
+  // Mazen build: upstream update prompts are off; the footer button checks Mazen's own updates.
+  if (btnCheckUpdateEl) {
+    btnCheckUpdateEl.classList.remove('update-ready');
+    btnCheckUpdateEl.title = '';
+  }
+  btnUpdateChangelogEl?.classList.add('hidden');
+  if (hint && !babyUpdateBusy) hint.textContent = 'Обновления Мазена';
+  if (babyFooter()) return;
   const hasUpd = Boolean(cachedUpdateInfo?.hasUpdate);
   const isReady = ready || hasUpd;
   if (btnCheckUpdateEl) {
@@ -2349,7 +2380,8 @@ async function bootstrap(): Promise<void> {
           closeMenu();
           break;
         case 'check-update':
-          void triggerManualUpdateCheck();
+          // Mazen build: this button looks for a new Mazen pack on Drive (not for upstream KuroCat)
+          void babyCheckUpdate();
           break;
         case 'open-update-changelog': {
           const url =
@@ -2363,6 +2395,13 @@ async function bootstrap(): Promise<void> {
         case 'quit':
           void invoke('quit_app');
           break;
+        default: {
+          const action = target.dataset.action ?? '';
+          if (action.startsWith('baby-')) {
+            void emit('baby-action', action.slice(5));
+            closeMenu();
+          }
+        }
       }
     });
   });

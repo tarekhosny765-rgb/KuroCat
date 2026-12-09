@@ -84,6 +84,20 @@ mod imp {
         Ok(true)
     }
 
+    /// The menu's update button: check now, restart if something new was installed.
+    pub fn check_now(app: AppHandle) -> Result<String, String> {
+        if check_once()? {
+            let v = installed_version();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1800));
+                app.restart();
+            });
+            Ok(format!("updated:{v}"))
+        } else {
+            Ok(format!("latest:{}", installed_version()))
+        }
+    }
+
     pub fn start(app: AppHandle) {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(90));
@@ -113,7 +127,17 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::start;
+pub use imp::{check_now, start};
 
 #[cfg(not(windows))]
 pub fn start(_app: tauri::AppHandle) {}
+
+#[cfg(not(windows))]
+pub fn check_now(_app: tauri::AppHandle) -> Result<String, String> {
+    Ok("latest:0".into())
+}
+
+#[tauri::command]
+pub async fn baby_check_update(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || check_now(app)).await.map_err(|e| e.to_string())?
+}

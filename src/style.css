@@ -4132,3 +4132,31 @@ html.win7-ulw-mode .interact-mode-tile {
   background: rgba(255, 255, 255, 0.035);
   border: 1px dashed rgba(255, 255, 255, 0.1);
 }
+
+/* Mazen build: baby action buttons in the menu */
+.baby-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.baby-btn {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.baby-btn:hover {
+  border-color: #e4f526;
+  background: rgba(228, 245, 38, 0.12);
+}
+.baby-btn:active {
+  transform: scale(0.97);
+}

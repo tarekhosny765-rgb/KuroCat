@@ -11077,6 +11077,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            baby_update::baby_check_update,
             obs::load_local_whale_avatar,
             get_settings,
             trackpad_unavailable,
