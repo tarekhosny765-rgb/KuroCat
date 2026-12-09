@@ -206,7 +206,8 @@ export class BabyLife {
 
   // ---------------------------------------------------------------- state machine
   private start(kind: ActKind, n = 0): void {
-    this.act = { kind, t: 0, dur: kind === 'photos' ? Math.max(4, this.photoImgs.length * 3.4) : DUR[kind], n };
+    if (kind === 'photos') this.pickPhotos();
+    this.act = { kind, t: 0, dur: kind === 'photos' ? Math.max(4, this.photoShow.length * 3.4) : DUR[kind], n };
     babyBus.busyUntil = Math.max(babyBus.busyUntil, performance.now() + 800);
     if (kind === 'armsUp' || kind === 'clap' || kind === 'rattle' || kind === 'afterMeal') catAudio.playGiggle?.(1.6);
     if (kind === 'startle') catAudio.playGiggle?.(1.2);
@@ -215,6 +216,24 @@ export class BabyLife {
     if (kind === 'photos') this.bubble = { kind: 'photo', lines: [], t: 0, dur: this.act.dur, photo: 0 };
   }
   private sneezeSoundAt = -1;
+  private photoShow: number[] = [];
+
+  /** Six photos per show, walking through the whole album in a shuffled order across shows. */
+  private pickPhotos(): void {
+    const n = this.photoImgs.length;
+    let pos = 0;
+    try { pos = Number(localStorage.getItem('baby-photo-pos') || '0') || 0; } catch { /* */ }
+    const order = Array.from({ length: n }, (_, i) => i);
+    let seed = 20260626;
+    for (let i = n - 1; i > 0; i--) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const j = seed % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    this.photoShow = [];
+    for (let k = 0; k < Math.min(6, n); k++) this.photoShow.push(order[(pos + k) % n]);
+    try { localStorage.setItem('baby-photo-pos', String((pos + 6) % Math.max(1, n))); } catch { /* */ }
+  }
 
   private say(lines: string[], dur = 3.6): void {
     this.bubble = { kind: 'text', lines, t: 0, dur };
@@ -370,7 +389,7 @@ export class BabyLife {
     if (this.bubble) {
       this.bubble.t += dt;
       if (this.bubble.kind === 'photo' && this.act?.kind === 'photos') {
-        this.bubble.photo = Math.min(this.photoImgs.length - 1, Math.floor(this.act.t / 3.4));
+        this.bubble.photo = this.photoShow[Math.min(this.photoShow.length - 1, Math.floor(this.act.t / 3.4))] ?? 0;
       }
       if (this.bubble.t >= this.bubble.dur) this.bubble = null;
     }
