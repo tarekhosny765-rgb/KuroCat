@@ -120,33 +120,47 @@ export function meanNorm(seq: Float32Array[], mean?: Float32Array): Float32Array
   return seq.map((f) => f.map((v, i) => v - m[i]));
 }
 
-/** Subsequence DTW: best match of the whole template anywhere inside the utterance (cost per template frame). */
-export function dtwSubseq(tpl: Float32Array[], utt: Float32Array[]): number {
-  const n = tpl.length;
-  const m = utt.length;
-  if (!n || !m) return Infinity;
-  let prev = new Float32Array(m);
-  let cur = new Float32Array(m);
-  const dist = (a: Float32Array, b: Float32Array) => {
-    let s = 0;
-    for (let i = 0; i < a.length; i++) {
-      const d = a[i] - b[i];
-      s += d * d;
-    }
-    return Math.sqrt(s);
-  };
-  for (let j = 0; j < m; j++) prev[j] = dist(tpl[0], utt[j]);
-  for (let i = 1; i < n; i++) {
-    cur[0] = prev[0] + dist(tpl[i], utt[0]) * 2;
-    for (let j = 1; j < m; j++) {
-      const d = dist(tpl[i], utt[j]);
-      cur[j] = Math.min(prev[j - 1] + d, prev[j] + d * 1.5, cur[j - 1] + d * 1.5);
+/** Per-utterance cepstral mean normalisation (removes the microphone / room colouring). */
+export function cmn(seq: Float32Array[]): Float32Array[] {
+  const m = new Float32Array(NCEP);
+  for (const f of seq) for (let i = 0; i < NCEP; i++) m[i] += f[i] / Math.max(1, seq.length);
+  return seq.map((f) => f.map((v, i) => v - m[i]));
+}
+
+function cosDist(a: Float32Array, b: Float32Array): number {
+  let s = 0, x = 0, y = 0;
+  for (let i = 0; i < a.length; i++) { s += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; }
+  return 1 - s / Math.sqrt(x * y + 1e-9);
+}
+
+/** Whole-word DTW with cosine frame distance, normalised by the warping path length. */
+export function dtwWord(a: Float32Array[], b: Float32Array[]): number {
+  const n = a.length, m = b.length;
+  if (!n || !m || n > 3 * m || m > 3 * n) return 1;
+  const INF = 1e18;
+  let prev = new Float64Array(m + 1).fill(INF), cur = new Float64Array(m + 1);
+  let pl = new Float64Array(m + 1), cl = new Float64Array(m + 1);
+  prev[0] = 0;
+  for (let i = 1; i <= n; i++) {
+    cur[0] = INF;
+    for (let j = 1; j <= m; j++) {
+      const d = cosDist(a[i - 1], b[j - 1]);
+      let best = prev[j - 1], L = pl[j - 1];
+      if (prev[j] < best) { best = prev[j]; L = pl[j]; }
+      if (cur[j - 1] < best) { best = cur[j - 1]; L = cl[j - 1]; }
+      cur[j] = best + d; cl[j] = L + 1;
     }
     [prev, cur] = [cur, prev];
+    [pl, cl] = [cl, pl];
   }
-  let best = Infinity;
-  for (let j = 0; j < m; j++) best = Math.min(best, prev[j]);
-  return best / n;
+  return prev[m] / Math.max(1, pl[m]);
+}
+
+/** Mean of the k best template distances (lower = more like the name). */
+export function nameScore(utt: Float32Array[], templates: Float32Array[][], k = 3): number {
+  const d = templates.map((t) => dtwWord(t, utt)).sort((x, y) => x - y);
+  const kk = Math.min(k, d.length);
+  return kk ? d.slice(0, kk).reduce((x, y) => x + y, 0) / kk : 1;
 }
 
 export function decodeTemplate(b64: string, frames: number): Float32Array[] {
@@ -182,6 +196,7 @@ interface Pending {
   frames: Float32Array[];
   energies: number[];
   start: number;
+  lastSpeech: number;
 }
 
 class EarListener {
@@ -194,8 +209,6 @@ class EarListener {
   private seg: Pending | null = null;
   private speechRun = 0;
   private silenceRun = 0;
-  private longMean = new Float32Array(NCEP);
-  private longMeanN = 0;
   private lastVoiceAt = 0;
   private lastNameAt = 0;
   private lastClapAt = 0;
@@ -273,16 +286,19 @@ class EarListener {
     const selfNoise = this.isPlayingAny();
     if (selfNoise) this.quietUntil = now + 350;
     // adaptive noise floor (log energy)
-    if (f.e < this.floor) this.floor = f.e;
-    else this.floor += (f.e - this.floor) * 0.0015;
-    const speech = f.e > this.floor + 2.3 && f.e > -14;
+    // a low-percentile tracker (not the absolute minimum, which sits under the room's real noise)
+    if (f.e < this.floor) this.floor += (f.e - this.floor) * 0.04;
+    else this.floor += (f.e - this.floor) * 0.003;
+    const speech = f.e > this.floor + 3.2 && f.e > -14;
     this.ring.push(f);
     if (this.ring.length > 15) this.ring.shift();
 
     if (!this.seg) {
       this.speechRun = speech ? this.speechRun + 1 : 0;
       if (this.speechRun >= 3) {
-        this.seg = { frames: this.ring.map((r) => r.c), energies: this.ring.map((r) => r.e), start: now };
+        // keep ~5 frames before the onset (the onset is 3 frames back)
+        const pre = this.ring.slice(-8);
+        this.seg = { frames: pre.map((r) => r.c), energies: pre.map((r) => r.e), start: now, lastSpeech: pre.length - 1 };
         this.silenceRun = 0;
       }
       return;
@@ -291,11 +307,12 @@ class EarListener {
     this.seg.energies.push(f.e);
     this.silenceRun = speech ? 0 : this.silenceRun + 1;
     const len = this.seg.frames.length;
+    this.seg.lastSpeech = speech ? len - 1 : this.seg.lastSpeech;
     if (len === 35 && now > this.quietUntil && now - this.lastVoiceAt > 4000) {
       this.lastVoiceAt = now;
       babyBus.heard('voice');
     }
-    if (this.silenceRun >= 28 || len > 300) this.finish(now);
+    if (this.silenceRun >= 15 || len > 300) this.finish(now);
   }
 
   private finish(now: number): void {
@@ -303,7 +320,7 @@ class EarListener {
     this.seg = null;
     this.speechRun = 0;
     if (now < this.quietUntil || seg.start < this.quietUntil) return;
-    const voiced = seg.energies.filter((e) => e > this.floor + 2.3).length;
+    const voiced = seg.energies.filter((e) => e > this.floor + 3.2).length;
     const peak = Math.max(...seg.energies);
     // clap: very short, very loud, sharp
     if (voiced <= 9 && peak > this.floor + 6.5 && now - this.lastClapAt > 1500) {
@@ -311,16 +328,10 @@ class EarListener {
       babyBus.heard('clap');
       return;
     }
-    if (voiced < 12 || voiced > 200) return; // a called name is short; long talk / TV is ignored
-    // long-term mean of speech frames (channel normalisation)
-    for (const fr of seg.frames) {
-      this.longMeanN = Math.min(this.longMeanN + 1, 600);
-      for (let i = 0; i < NCEP; i++) this.longMean[i] += (fr[i] - this.longMean[i]) / this.longMeanN;
-    }
+    if (voiced < 12 || voiced > 170) return; // a called name is short; long talk / TV is ignored
     if (!this.templates.length || this.threshold <= 0) return;
-    const utt = meanNorm(seg.frames, this.longMean);
-    let best = Infinity;
-    for (const t of this.templates) best = Math.min(best, dtwSubseq(t, utt));
+    const utt = cmn(seg.frames.slice(0, Math.min(seg.frames.length, seg.lastSpeech + 6)));
+    const best = nameScore(utt, this.templates);
     this.debug?.(`name score ${best.toFixed(3)} (threshold ${this.threshold})`);
     if (best < this.threshold && now - this.lastNameAt > 3000) {
       this.lastNameAt = now;

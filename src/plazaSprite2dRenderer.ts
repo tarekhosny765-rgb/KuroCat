@@ -412,7 +412,8 @@ export class PlazaSprite2DRenderer {
         let gth = Math.atan2(gy, gx) - Math.atan2(ry, rx);
         while (gth > Math.PI) gth -= Math.PI * 2;
         while (gth < -Math.PI) gth += Math.PI * 2;
-        const gst = clampNum(Math.hypot(gx, gy) / rLen, 0.72, 1.3);
+        gth = clampNum(gth, -1.45, 1.45); // the forearm art only looks right within ~80 degrees of hanging down
+        const gst = clampNum(Math.hypot(gx, gy) / rLen, 0.85, 1.2);
         theta = theta * (1 - g.w) + gth * g.w;
         stretch = stretch * (1 - g.w) + gst * g.w;
       }

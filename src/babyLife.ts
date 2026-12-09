@@ -17,6 +17,8 @@ export interface BabyLifeSpec {
   face: { eyeL: P; eyeR: P; mouth: P; headTop: P };
   jaw?: { hinge: P; tip: P; poly: P[]; maxDeg?: number };
   photos?: string[];
+  /** elbow/shoulder pivots of the arm layers and the forearm length (620-px canvas) */
+  arms?: { pl: P; pr: P; len: number };
   ears?: import('./babyEars').EarsSpec;
 }
 
@@ -146,6 +148,13 @@ export function ageLines(bornIso: string, now = new Date()): string[] {
     mins === 0 ? '0 دقيقة' : plural(mins, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة'),
   ];
   return [big.join(' و '), small.join(' و ')];
+}
+
+/** Hand position for an arm hanging from `pivot`, turned `deg` away from straight down (positive = toward the body centre). */
+function polar(pivot: P, deg: number, len: number, side: 'L' | 'R'): P {
+  const a = (deg * Math.PI) / 180;
+  const k = side === 'L' ? 1 : -1;
+  return [pivot[0] + Math.sin(a) * len * k, pivot[1] + Math.cos(a) * len];
 }
 
 function hijri(d: Date): { month: number; day: number } | null {
@@ -595,29 +604,29 @@ export class BabyLife {
     return Math.max(bell(u, 0.85, 1.15, 0.12), bell(u, 1.34, 1.6, 0.1));
   }
 
-  /** Hand targets (620-canvas px) for the arms; w = how strongly they override the keyboard/mouse pose. */
+  /** Hand targets (620-canvas px) for the arms; w = how strongly they override the keyboard/mouse pose.
+   *  Every pose keeps the forearm within about 80 degrees of hanging down, which is what the art supports. */
   arms(): { w: number; L: P | null; R: P | null } {
     const a = this.act;
-    const f = this.spec?.face;
-    if (!a || !f) return { w: 0, L: null, R: null };
+    if (!a || !this.spec) return { w: 0, L: null, R: null };
+    const ar = this.spec.arms ?? { pl: [206, 389] as P, pr: [404, 389] as P, len: 128 };
     const t = a.t;
     const env = bell(t, 0, a.dur, 0.3);
+    const both = (degL: number, degR: number, len = ar.len) => ({ w: env, L: polar(ar.pl, degL, len, 'L'), R: polar(ar.pr, degR, len, 'R') });
     switch (a.kind) {
       case 'rubEyes': {
-        const r = 9;
-        return {
-          w: env,
-          L: [f.eyeL[0] + Math.cos(t * 9) * r, f.eyeL[1] + 22 + Math.sin(t * 9) * r],
-          R: [f.eyeR[0] + Math.cos(t * 9 + 1.6) * r, f.eyeR[1] + 22 + Math.sin(t * 9 + 1.6) * r],
-        };
+        // waking up: a big stretch, arms out to the sides, then relax
+        const s = bell(t, 0.1, 1.7, 0.45);
+        return { w: env, L: polar(ar.pl, -70 * s, ar.len * (1 + 0.08 * s), 'L'), R: polar(ar.pr, -70 * s, ar.len * (1 + 0.08 * s), 'R') };
       }
       case 'armsUp': {
-        const wave = Math.sin(t * Math.PI * 4) * 8;
-        return { w: env, L: [172, 286 + wave], R: [438, 286 - wave] };
+        // excited flapping when he hears his name
+        const f = Math.sin(t * Math.PI * 2 * 2.6);
+        return both(-48 - 22 * f, -48 + 22 * f);
       }
       case 'clap': {
         const open = (Math.cos(t * Math.PI * 2 * 2.4) + 1) / 2; // 0 = hands together
-        return { w: env, L: [292 - open * 46, 452], R: [318 + open * 46, 452] };
+        return both(58 - 26 * open, 58 - 26 * open, 120);
       }
       case 'bottle': {
         const b = this.bottlePose(t);
@@ -625,13 +634,12 @@ export class BabyLife {
       }
       case 'biscuit': {
         const c = Math.max(0, (t - 0.2) % 1.6);
-        const toMouth = t < 0.2 ? 0 : bell(c, 0.2, 0.75, 0.25);
-        const m = f.mouth;
-        return { w: env, L: null, R: lerpP([372, 372], [m[0] + 22, m[1] + 14], toMouth) };
+        const up = t < 0.2 ? 0 : bell(c, 0.2, 0.75, 0.25);
+        return { w: env, L: null, R: polar(ar.pr, 52 + 26 * up, ar.len * 0.95, 'R') };
       }
       case 'rattle': {
-        const s = Math.sin(t * Math.PI * 2 * 3.2) * 12;
-        return { w: env, L: null, R: [428 + s, 292 - Math.abs(s) * 0.3] };
+        const shake = Math.sin(t * Math.PI * 2 * 3.2);
+        return { w: env, L: null, R: polar(ar.pr, -42 + 14 * shake, ar.len, 'R') };
       }
       case 'ball': {
         const b = this.ballAt(t);
@@ -639,27 +647,33 @@ export class BabyLife {
         if (b.hit > 0.01) return { w: env, L: b.hand === 'L' ? tgt : null, R: b.hand === 'R' ? tgt : null };
         return { w: 0, L: null, R: null };
       }
-      case 'afterMeal':
-        return { w: 0, L: null, R: null };
       default:
         return { w: 0, L: null, R: null };
     }
   }
 
-  /** The bottle points at the viewer (seen end-on) so it never hides the eyes. */
-  private bottlePose(t: number): { c: P; handL: P; handR: P; amount: number; scale: number } {
+  /** Upright bottle: nipple in the mouth, both hands holding its lower part in front of the chest. */
+  private bottlePose(t: number): { top: P; handL: P; handR: P; amount: number } {
     const f = this.spec!.face;
+    const ar = this.spec!.arms ?? { pl: [206, 389] as P, pr: [404, 389] as P, len: 128 };
     const inT = ease(t / 0.8);
     const outT = ease((t - (DUR.bottle - 0.7)) / 0.7);
-    const show = inT * (1 - outT);
-    const suck = t > 0.8 ? Math.sin(t * Math.PI * 2 * 1.6) * 1.6 : 0;
-    const c: P = [f.mouth[0], f.mouth[1] + 30 + (1 - show) * 90 + suck];
+    const away = (1 - inT + outT) * 110;
+    const suck = t > 0.8 ? Math.sin(t * Math.PI * 2 * 1.6) * 1.8 : 0;
+    const top: P = [f.mouth[0], f.mouth[1] - 2 + away + suck];
+    // hands meet the bottle around 120 px below the nipple
+    const hy = top[1] + 118;
+    const reach = (pv: P, x: number) => {
+      const dx = Math.abs(x - pv[0]), dy = hy - pv[1];
+      const deg = clamp((Math.atan2(dx, Math.max(1, dy)) * 180) / Math.PI, 0, 80);
+      return { deg, len: clamp(Math.hypot(dx, dy), ar.len * 0.85, ar.len * 1.15) };
+    };
+    const l = reach(ar.pl, top[0] - 16), r = reach(ar.pr, top[0] + 16);
     return {
-      c,
-      handL: [c[0] - 44, c[1] + 6],
-      handR: [c[0] + 44, c[1] + 6],
+      top,
+      handL: polar(ar.pl, l.deg, l.len, 'L'),
+      handR: polar(ar.pr, r.deg, r.len, 'R'),
       amount: clamp(1 - (t - 0.8) / (DUR.bottle - 1.6), 0, 1),
-      scale: 0.7 + 0.3 * show,
     };
   }
 
@@ -897,41 +911,51 @@ export class BabyLife {
     ctx.restore();
   }
 
+  /** The crocodile's little plush arm comes over Mazen's shoulder and rests on his chest. */
   private drawHugArm(ctx: CanvasRenderingContext2D, a: number): void {
     ctx.save();
     ctx.globalAlpha = a;
-    // little plush arm from the crocodile's chest across the baby's tummy
-    const pts: P[] = [[470, 412], [390, 420], [318, 440]];
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 40;
+    // centre line of the arm (from behind the right shoulder to the paw on the chest)
+    const c0: P = [462, 370], c1: P = [418, 356], c2: P = [334, 418];
+    const pt = (u: number): P => [
+      (1 - u) * (1 - u) * c0[0] + 2 * (1 - u) * u * c1[0] + u * u * c2[0],
+      (1 - u) * (1 - u) * c0[1] + 2 * (1 - u) * u * c1[1] + u * u * c2[1],
+    ];
+    const N = 24;
+    const left: P[] = [], right: P[] = [];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const p = pt(u), q = pt(Math.min(1, u + 0.01)), o = pt(Math.max(0, u - 0.01));
+      const dx = q[0] - o[0], dy = q[1] - o[1], l = Math.hypot(dx, dy) || 1;
+      const w = 19 - 5 * u; // thick at the shoulder, thinner at the wrist
+      left.push([p[0] - (dy / l) * w, p[1] + (dx / l) * w]);
+      right.push([p[0] + (dy / l) * w, p[1] - (dx / l) * w]);
+    }
     ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    ctx.quadraticCurveTo(pts[1][0], pts[1][1] - 8, pts[2][0], pts[2][1]);
-    ctx.stroke();
-    ctx.strokeStyle = GREEN;
-    ctx.lineWidth = 33;
-    ctx.stroke();
-    ctx.strokeStyle = GREEN_DARK;
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(458, 424);
-    ctx.quadraticCurveTo(390, 432, 326, 451);
-    ctx.stroke();
-    // paw with three soft claws
-    ctx.fillStyle = GREEN;
-    ctx.strokeStyle = INK;
+    left.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(410, 330, 420, 400);
+    g.addColorStop(0, '#9ccc3f');
+    g.addColorStop(1, GREEN_DARK);
+    ctx.fillStyle = g;
+    ctx.fill();
     ctx.lineWidth = 3.5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    // soft paw resting on the chest
+    const [px, py] = c2;
     ctx.beginPath();
-    ctx.ellipse(306, 444, 22, 18, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(px - 4, py + 6, 22, 18, 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = GREEN;
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#f8f5e8';
     for (let k = 0; k < 3; k++) {
       ctx.beginPath();
-      ctx.ellipse(288 + k * 3, 432 + k * 11, 5.5, 4, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(px - 20 + k * 6, py + 12 + k * 7, 6, 4.5, 0.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.lineWidth = 2.5;
       ctx.stroke();
     }
     ctx.restore();
@@ -1034,42 +1058,47 @@ export class BabyLife {
   private drawBottle(ctx: CanvasRenderingContext2D, t: number): void {
     const b = this.bottlePose(t);
     ctx.save();
-    ctx.translate(b.c[0], b.c[1]);
-    ctx.scale(b.scale, b.scale);
+    ctx.translate(b.top[0], b.top[1]);
     ctx.lineWidth = 4;
     ctx.strokeStyle = INK;
-    // bottle body coming toward the viewer: a short tube seen from the front, bottom disc showing the milk
+    // nipple (in the mouth)
     ctx.beginPath();
-    ctx.roundRect(-36, -30, 72, 64, 22);
-    ctx.fillStyle = 'rgba(232,244,255,0.97)';
+    ctx.moveTo(-9, 22);
+    ctx.quadraticCurveTo(-8, 2, 0, 0);
+    ctx.quadraticCurveTo(8, 2, 9, 22);
+    ctx.closePath();
+    ctx.fillStyle = '#f2c48d';
     ctx.fill();
     ctx.stroke();
-    // collar ring around the mouth end
+    // collar
     ctx.beginPath();
-    ctx.roundRect(-40, -38, 80, 20, 9);
+    ctx.roundRect(-24, 20, 48, 18, 6);
     ctx.fillStyle = '#7ec8f0';
     ctx.fill();
     ctx.stroke();
-    // bottom disc with milk
+    // body with milk
     ctx.beginPath();
-    ctx.ellipse(0, 8, 27, 22, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
+    ctx.roundRect(-22, 36, 44, 104, 14);
+    ctx.fillStyle = 'rgba(235,245,255,0.97)';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.stroke();
     ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, 8, 25, 20, 0, 0, Math.PI * 2);
     ctx.clip();
-    const lvl = 30 - 40 * b.amount;
-    ctx.fillStyle = '#fff8e6';
-    ctx.fillRect(-30, lvl, 60, 40);
-    ctx.fillStyle = 'rgba(126,200,240,0.25)';
-    ctx.fillRect(-30, -20, 60, 40);
+    ctx.fillStyle = '#fffdf2';
+    const top = 36 + 104 * (1 - b.amount);
+    ctx.fillRect(-24, top, 48, 140 - top);
     ctx.restore();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(61,42,16,0.45)';
+    ctx.lineWidth = 2;
+    for (let k = 1; k < 4; k++) {
+      ctx.beginPath();
+      ctx.moveTo(-22, 36 + k * 26);
+      ctx.lineTo(-12, 36 + k * 26);
+      ctx.stroke();
+    }
     ctx.beginPath();
-    ctx.ellipse(-12, -2, 5, 8, -0.4, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.ellipse(10, 70, 4, 18, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fill();
     ctx.restore();
   }
@@ -1080,19 +1109,21 @@ export class BabyLife {
     const bites = clamp(Math.floor((t - 0.2 + 0.85) / 1.6), 0, 5);
     if (!this.biscuitCanvas) {
       this.biscuitCanvas = document.createElement('canvas');
-      this.biscuitCanvas.width = 80;
+      this.biscuitCanvas.width = 110;
       this.biscuitCanvas.height = 60;
     }
     const oc = this.biscuitCanvas;
     const g = oc.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, 80, 60);
-    g.translate(40, 30);
+    g.clearRect(0, 0, 110, 60);
+    g.translate(6, 30);
     this.paintBiscuit(g, bites);
+    const m = this.spec!.face.mouth;
+    const ang = Math.atan2(m[1] + 8 - h[1], m[0] + 6 - h[0]);
     ctx.save();
-    ctx.translate(h[0] - 10, h[1] - 14);
-    ctx.rotate(-0.4);
-    ctx.drawImage(oc, -40, -30);
+    ctx.translate(h[0] - 6, h[1] - 10);
+    ctx.rotate(ang);
+    ctx.drawImage(oc, -6, -30);
     ctx.restore();
   }
 
@@ -1101,23 +1132,23 @@ export class BabyLife {
   private paintBiscuit(ctx: CanvasRenderingContext2D, bites: number): void {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(-26, -16, 52, 32, 8);
+    ctx.roundRect(0, -13, 96, 26, 12);
     ctx.fillStyle = '#e0a860';
     ctx.fill();
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = INK;
     ctx.stroke();
     ctx.fillStyle = '#b97a35';
-    for (const [x, y] of [[-14, -6], [0, 4], [12, -5], [-6, 8], [16, 7]]) {
+    for (const [x, y] of [[18, -4], [34, 5], [50, -5], [66, 4], [80, -3]]) {
       ctx.beginPath();
       ctx.arc(x, y, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
-    // bites taken out of the left end
+    // bites taken out of the far (mouth) end
     ctx.globalCompositeOperation = 'destination-out';
     for (let k = 0; k < bites; k++) {
       ctx.beginPath();
-      ctx.arc(-26 + k * 8, -10 + (k % 2) * 14, 11, 0, Math.PI * 2);
+      ctx.arc(100 - k * 9, k % 2 ? 9 : -9, 11, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1127,8 +1158,8 @@ export class BabyLife {
     const h = this.arms().R;
     if (!h) return;
     ctx.save();
-    ctx.translate(h[0] + 4, h[1] - 4);
-    ctx.rotate(-0.5 + Math.sin(t * Math.PI * 2 * 3.2) * 0.45);
+    ctx.translate(h[0] + 2, h[1] - 6);
+    ctx.rotate(0.25 + Math.sin(t * Math.PI * 2 * 3.2) * 0.4);
     ctx.lineWidth = 4;
     ctx.strokeStyle = INK;
     ctx.beginPath();
