@@ -666,8 +666,8 @@ export class BabyLife {
     const away = (1 - inT + outT) * 110;
     const suck = t > 0.8 ? Math.sin(t * Math.PI * 2 * 1.6) * 1.8 : 0;
     const top: P = [f.mouth[0], f.mouth[1] - 2 + away + suck];
-    // hands meet the bottle around 120 px below the nipple
-    const hy = top[1] + 118;
+    // hands hold the lower half of the bottle
+    const hy = top[1] + 102;
     const reach = (pv: P, x: number) => {
       const dx = Math.abs(x - pv[0]), dy = hy - pv[1];
       const deg = clamp((Math.atan2(dx, Math.max(1, dy)) * 180) / Math.PI, 0, 80);
@@ -684,10 +684,6 @@ export class BabyLife {
 
   jawDeg(): number {
     return this.jawNow;
-  }
-
-  sleepingHug(sleepAmount: number): number {
-    return clamp((sleepAmount - 0.5) / 0.35, 0, 1);
   }
 
   // ---------------------------------------------------------------- drawing (ctx is in box-local space)
@@ -894,13 +890,11 @@ export class BabyLife {
     ctx.restore();
   }
 
-  /** In front of the face: hats, the crocodile's sleepy hug, confetti. */
-  drawFront(ctx: CanvasRenderingContext2D, box: number, sleepAmount: number): void {
+  /** In front of the face: hats and confetti. */
+  drawFront(ctx: CanvasRenderingContext2D, box: number): void {
     if (!this.spec) return;
     ctx.save();
     this.tr(ctx, box);
-    const hug = this.sleepingHug(sleepAmount);
-    if (hug > 0.01) this.drawHugArm(ctx, hug);
     const occ = this.occasion();
     const [hx, hy] = this.spec.face.headTop;
     if (occ === 'birthday' || occ === 'month') this.drawPartyHat(ctx, hx - 10, hy + 40);
@@ -916,55 +910,6 @@ export class BabyLife {
     ctx.restore();
   }
 
-  /** The crocodile's little plush arm comes over Mazen's shoulder and rests on his chest. */
-  private drawHugArm(ctx: CanvasRenderingContext2D, a: number): void {
-    ctx.save();
-    ctx.globalAlpha = a;
-    // centre line of the arm (from behind the right shoulder to the paw on the chest)
-    const c0: P = [462, 370], c1: P = [418, 356], c2: P = [334, 418];
-    const pt = (u: number): P => [
-      (1 - u) * (1 - u) * c0[0] + 2 * (1 - u) * u * c1[0] + u * u * c2[0],
-      (1 - u) * (1 - u) * c0[1] + 2 * (1 - u) * u * c1[1] + u * u * c2[1],
-    ];
-    const N = 24;
-    const left: P[] = [], right: P[] = [];
-    for (let i = 0; i <= N; i++) {
-      const u = i / N;
-      const p = pt(u), q = pt(Math.min(1, u + 0.01)), o = pt(Math.max(0, u - 0.01));
-      const dx = q[0] - o[0], dy = q[1] - o[1], l = Math.hypot(dx, dy) || 1;
-      const w = 19 - 5 * u; // thick at the shoulder, thinner at the wrist
-      left.push([p[0] - (dy / l) * w, p[1] + (dx / l) * w]);
-      right.push([p[0] + (dy / l) * w, p[1] - (dx / l) * w]);
-    }
-    ctx.beginPath();
-    left.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(410, 330, 420, 400);
-    g.addColorStop(0, '#9ccc3f');
-    g.addColorStop(1, GREEN_DARK);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = INK;
-    ctx.stroke();
-    // soft paw resting on the chest
-    const [px, py] = c2;
-    ctx.beginPath();
-    ctx.ellipse(px - 4, py + 6, 22, 18, 0.5, 0, Math.PI * 2);
-    ctx.fillStyle = GREEN;
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#f8f5e8';
-    for (let k = 0; k < 3; k++) {
-      ctx.beginPath();
-      ctx.ellipse(px - 20 + k * 6, py + 12 + k * 7, 6, 4.5, 0.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
 
   private drawPartyHat(ctx: CanvasRenderingContext2D, x: number, y: number): void {
     ctx.save();
@@ -1043,9 +988,7 @@ export class BabyLife {
     ctx.save();
     this.tr(ctx, box);
     const a = this.act;
-    if (a?.kind === 'bottle') this.drawBottle(ctx, a.t);
     if (a?.kind === 'biscuit') this.drawBiscuit(ctx, a.t);
-    if (a?.kind === 'rattle') this.drawRattle(ctx, a.t);
     if (a?.kind === 'ball' && a.t < 9.6) {
       const b = this.ballAt(a.t);
       if (!b.hidden) this.drawBall(ctx, b.p, a.t);
@@ -1057,6 +1000,18 @@ export class BabyLife {
     }
     ctx.globalAlpha = 1;
     this.drawBubble(ctx);
+    ctx.restore();
+  }
+
+  /** Things held in the hands (bottle, rattle): drawn before the paws so the hands sit on top of them. */
+  drawHeldProps(ctx: CanvasRenderingContext2D, box: number): void {
+    if (!this.spec) return;
+    const a = this.act;
+    if (a?.kind !== 'bottle' && a?.kind !== 'rattle') return;
+    ctx.save();
+    this.tr(ctx, box);
+    if (a.kind === 'bottle') this.drawBottle(ctx, a.t);
+    else this.drawRattle(ctx, a.t);
     ctx.restore();
   }
 
@@ -1163,27 +1118,28 @@ export class BabyLife {
     const h = this.arms().R;
     if (!h) return;
     ctx.save();
-    ctx.translate(h[0] + 2, h[1] - 6);
-    ctx.rotate(0.25 + Math.sin(t * Math.PI * 2 * 3.2) * 0.4);
+    // the fist closes around the bottom of the handle; the rattle stands up out of it
+    ctx.translate(h[0] + 2, h[1] + 16);
+    ctx.rotate(0.18 + Math.sin(t * Math.PI * 2 * 3.2) * 0.32);
     ctx.lineWidth = 4;
     ctx.strokeStyle = INK;
     ctx.beginPath();
-    ctx.roundRect(-6, -10, 12, 46, 6);
+    ctx.roundRect(-6, -62, 12, 58, 6);
     ctx.fillStyle = '#ffd23f';
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(0, -34, 26, 0, Math.PI * 2);
+    ctx.arc(0, -84, 25, 0, Math.PI * 2);
     ctx.fillStyle = '#ff7aa8';
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.ellipse(0, -34, 26, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -84, 25, 8, 0, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(-9, -44, 6, 0, Math.PI * 2);
+    ctx.arc(-9, -94, 6, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fill();
     ctx.restore();

@@ -751,7 +751,7 @@ export class PlazaSprite2DRenderer {
     }
 
     this.drawPacifier(ctx, state, tf.boxSize, crying || !!life?.pacifierOut());
-    life?.drawFront(ctx, tf.boxSize, state.sleepAmount);
+    life?.drawFront(ctx, tf.boxSize);
     this.drawLayer(ctx, 'overlay', tf.boxSize);
     ctx.restore();
   }
@@ -766,6 +766,7 @@ export class PlazaSprite2DRenderer {
     ctx.rotate(tf.rot);
     ctx.scale(tf.sx, tf.sy);
 
+    if (this.spec.life) this.life.drawHeldProps(ctx, tf.boxSize);
     if (this.spec.armReach && this.renderReachingPaws(ctx, state, tf)) {
       if (this.spec.life) this.life.drawProps(ctx, tf.boxSize);
       ctx.restore();
