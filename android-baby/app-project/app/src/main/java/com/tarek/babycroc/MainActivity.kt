@@ -98,6 +98,7 @@ class MainActivity : Activity() {
             "photos" to "📷 صوره",
             "age" to "🎂 عمره",
             "stats" to "📊 عمل إيه النهارده",
+            "papa" to "🗣️ يقول بابا",
             "prayer" to "🕌 مواعيد الصلاة",
             "weather" to "🌤️ الجو",
         )

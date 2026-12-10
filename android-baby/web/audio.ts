@@ -152,6 +152,31 @@ class PhoneAudio {
     this.sfxUntil = Math.max(this.sfxUntil, performance.now() + 450);
   }
 
+  private voices: Record<string, { data: string; buf: AudioBuffer | null }> = {};
+  prewarmVoice(key: string, dataUrl: string): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const have = this.voices[key];
+    if (have && have.data === dataUrl) return;
+    const slot = { data: dataUrl, buf: null as AudioBuffer | null };
+    this.voices[key] = slot;
+    fetch(dataUrl).then((r) => r.arrayBuffer()).then((ab) => ctx.decodeAudioData(ab)).then((b) => { slot.buf = b; }).catch(() => {});
+  }
+  playVoice(key: string, dataUrl: string): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    this.resume();
+    this.prewarmVoice(key, dataUrl);
+    let tries = 0;
+    const go = () => {
+      const b = this.voices[key]?.buf;
+      if (!b) { if (tries++ < 20) setTimeout(go, 50); return; }
+      const src = ctx.createBufferSource(); src.buffer = b; src.connect(this.master!); src.start(ctx.currentTime + 0.01);
+      this.sfxUntil = Math.max(this.sfxUntil, performance.now() + b.duration * 1000 + 300);
+    };
+    go();
+  }
+
   duration(kind: string): number { return this.bufs[kind]?.duration ?? 0; }
 }
 
@@ -170,6 +195,8 @@ export const catAudio = {
   playGiggle: (s = 1.5): void => phoneAudio.slice('giggle', s, 0.9, true),
   playWhimper: (): void => phoneAudio.slice('cry', 1.7, 0.55, false),
   babySfx: (k: string): void => phoneAudio.sfx(k),
+  prewarmVoice: (k: string, d: string): void => phoneAudio.prewarmVoice(k, d),
+  playVoice: (k: string, d: string): void => phoneAudio.playVoice(k, d),
   isPlayingAny: (): boolean =>
     performance.now() < phoneAudio.sfxUntil || phoneAudio.laughOn || phoneAudio.time('babble') !== null || phoneAudio.time('cry') !== null,
 };
