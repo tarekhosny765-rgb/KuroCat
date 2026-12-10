@@ -189,6 +189,8 @@ export function encodeTemplate(seq: Float32Array[]): string {
 export interface EarsSpec {
   templates: { who: string; word: string; frames: number; data: string }[];
   threshold: number;
+  /** a looser score that counts when the name is called twice within a few seconds (strangers' voices) */
+  repeatThreshold?: number;
 }
 
 // ------------------------------------------------------------------ live listener
@@ -215,6 +217,8 @@ class EarListener {
   private quietUntil = 0;
   private templates: Float32Array[][] = [];
   private threshold = 0;
+  private repeatThreshold = 0;
+  private nearMissAt = -1e9;
   private starting = false;
   isPlayingAny: () => boolean = () => false;
   debug: ((msg: string) => void) | null = null;
@@ -222,6 +226,7 @@ class EarListener {
   setSpec(spec: EarsSpec | undefined | null): void {
     this.templates = (spec?.templates ?? []).map((t) => decodeTemplate(t.data, t.frames));
     this.threshold = spec?.threshold ?? 0;
+    this.repeatThreshold = spec?.repeatThreshold ?? 0;
   }
 
   get running(): boolean {
@@ -333,9 +338,16 @@ class EarListener {
     const utt = cmn(seg.frames.slice(0, Math.min(seg.frames.length, seg.lastSpeech + 6)));
     const best = nameScore(utt, this.templates);
     this.debug?.(`name score ${best.toFixed(3)} (threshold ${this.threshold})`);
-    if (best < this.threshold && now - this.lastNameAt > 3000) {
+    if (now - this.lastNameAt <= 3000) return;
+    // a clear match fires at once; a voice the templates never heard usually scores a bit worse,
+    // so two near matches within 7 s ("Мазен! Мазен!") count too
+    const near = this.repeatThreshold > 0 && best < this.repeatThreshold;
+    if (best < this.threshold || (near && now - this.nearMissAt < 7000)) {
       this.lastNameAt = now;
+      this.nearMissAt = -1e9;
       babyBus.heard('name');
+    } else if (near) {
+      this.nearMissAt = now;
     }
   }
 }

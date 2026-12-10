@@ -85,7 +85,7 @@ const DUR: Record<ActKind, number> = {
   ball: 10,
   photos: 14,
   clap: 2.6,
-  armsUp: 2.8,
+  armsUp: 3.6,
   rubEyes: 2.3,
   listen: 1.6,
   startle: 1.6,
@@ -258,7 +258,8 @@ export class BabyLife {
     if (kind === 'photos') this.pickPhotos();
     this.act = { kind, t: 0, dur: kind === 'photos' ? Math.max(4, this.photoShow.length * 3.4) : DUR[kind], n };
     babyBus.busyUntil = Math.max(babyBus.busyUntil, performance.now() + 800);
-    if (kind === 'armsUp' || kind === 'clap' || kind === 'rattle' || kind === 'afterMeal') catAudio.playGiggle?.(1.6);
+    if (kind === 'armsUp') catAudio.playGiggle?.(2.6); // his name: a proper laugh
+    if (kind === 'clap' || kind === 'rattle' || kind === 'afterMeal') catAudio.playGiggle?.(1.6);
     if (kind === 'startle') catAudio.playGiggle?.(1.2);
     if (kind === 'fuss') catAudio.playWhimper?.();
     if (kind === 'sneeze') this.sneezeSoundAt = 0.95;
@@ -678,8 +679,11 @@ export class BabyLife {
     if (!a) return { dy: 0, rot: 0, scale: 1 };
     const t = a.t;
     switch (a.kind) {
-      case 'armsUp':
-        return { dy: -Math.abs(Math.sin(t * Math.PI * 2.2)) * 10 * bell(t, 0, a.dur), rot: 0, scale: 1 };
+      case 'armsUp': {
+        // his name: bouncing with joy and wiggling side to side
+        const k = bell(t, 0, a.dur, 0.3);
+        return { dy: -Math.abs(Math.sin(t * Math.PI * 2.4)) * 16 * k, rot: Math.sin(t * Math.PI * 2 * 1.2) * 0.07 * k, scale: 1 + 0.02 * k };
+      }
       case 'clap':
         return { dy: -Math.abs(Math.sin(t * Math.PI * 2.4)) * 5, rot: 0, scale: 1 };
       case 'listen':
