@@ -639,7 +639,8 @@ async function babyCheckUpdate(): Promise<void> {
   try {
     const r = await invoke<string>('baby_check_update');
     if (hint) {
-      if (r.startsWith('updated:')) hint.textContent = `Мазен обновлён (v${r.slice(8)}), перезапуск…`;
+      if (r.startsWith('program:')) hint.textContent = `Устанавливаю новую программу Мазена (${r.slice(8)})…`;
+      else if (r.startsWith('updated:')) hint.textContent = `Мазен обновлён (v${r.slice(8)}), перезапуск…`;
       else if (r.startsWith('latest:')) hint.textContent = `У Мазена последняя версия (v${r.slice(7)})`;
       else hint.textContent = 'Нет данных об обновлениях';
     }

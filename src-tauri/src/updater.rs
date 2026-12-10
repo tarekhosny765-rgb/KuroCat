@@ -1372,7 +1372,7 @@ fn spawn_detached_windows<S: AsRef<std::ffi::OsStr>>(
 }
 
 #[cfg(windows)]
-fn install_windows_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String> {
+pub(crate) fn install_windows_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String> {
     if info.install_kind == "windows-win7"
         || info.install_kind == "windows-win7-x86"
         || info
