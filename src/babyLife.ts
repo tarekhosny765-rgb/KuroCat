@@ -25,6 +25,8 @@ export interface BabyLifeSpec {
   ears?: import('./babyEars').EarsSpec;
   /** where the device is, if its time zone is not one of the known ones (prayer times, weather) */
   place?: Partial<Place>;
+  /** Mazen's own recorded voice: data URL + loudness every 50 ms (drives the mouth) */
+  voices?: Record<string, { data: string; env: number[] }>;
   /** content version of this pack (auto-update) */
   version?: number;
 }
@@ -61,7 +63,8 @@ type ActKind =
   | 'sneeze'
   | 'afterMeal'
   | 'water'
-  | 'pray';
+  | 'pray'
+  | 'papa';
 
 interface Act {
   kind: ActKind;
@@ -96,6 +99,7 @@ const DUR: Record<ActKind, number> = {
   afterMeal: 1.8,
   water: 6,
   pray: 6,
+  papa: 2.8,
 };
 
 /** activities the user asked for; nothing automatic interrupts them */
@@ -228,6 +232,7 @@ export class BabyLife {
   private prayerSaid = '';
   private lastWaterAt = -1e9;
   private flakes: { x: number; y: number; v: number; r: number; ph: number }[] = [];
+  private nextPapaAt = 0;
   night = false;
 
   setSpec(spec: BabyLifeSpec | undefined | null): void {
@@ -235,6 +240,8 @@ export class BabyLife {
     babyBus.lifeActive = !!spec;
     babyBus.earsSpec = spec?.ears ?? null;
     this.place = devicePlace(spec?.place);
+    const pv = spec?.voices?.papa;
+    if (pv) catAudio.prewarmVoice?.('papa', pv.data);
     this.loadPhotos();
     if (!this.nextSneezeAt) this.nextSneezeAt = 8 * 60 + Math.random() * 7 * 60;
   }
@@ -262,6 +269,13 @@ export class BabyLife {
     if (kind === 'clap' || kind === 'rattle' || kind === 'afterMeal') catAudio.playGiggle?.(1.6);
     if (kind === 'startle') catAudio.playGiggle?.(1.2);
     if (kind === 'fuss') catAudio.playWhimper?.();
+    if (kind === 'papa') {
+      const v = this.spec?.voices?.papa;
+      if (v) {
+        catAudio.playVoice?.('papa', v.data);
+        this.act.dur = Math.max(1.2, v.env.length * 0.05 + 0.5);
+      }
+    }
     if (kind === 'sneeze') this.sneezeSoundAt = 0.95;
     if (kind === 'photos') this.bubble = { kind: 'photo', lines: [], t: 0, dur: this.act.dur, photo: 0 };
   }
@@ -373,6 +387,11 @@ export class BabyLife {
       };
     } else if (a === 'age') {
       this.bubble = { kind: 'age', t: 0, dur: 10, lines: [] };
+    } else if (a === 'papa') {
+      if (this.spec.voices?.papa) {
+        this.start('papa');
+        this.say([tr('بابا! 🥰', 'Папа! 🥰')], 2.6);
+      }
     } else if (a === 'prayer') {
       this.bubble = { kind: 'stats', t: 0, dur: 10, lines: this.prayerLines() };
     } else if (a === 'weather') {
@@ -404,6 +423,23 @@ export class BabyLife {
       if (this.canInterrupt('startle')) this.start('startle');
     } else if (ear === 'voice' && !asleep && !this.act) {
       this.start('listen');
+    }
+
+    // "papa!": when papa comes back to the keyboard after a break, and now and then on his own
+    if (this.spec.voices?.papa) {
+      if (babyBus.papaBack) {
+        babyBus.papaBack = false;
+        if (!(asleep && this.night) && this.canInterrupt('papa')) {
+          if (asleep) babyBus.onWake?.();
+          this.start('papa');
+          this.say([tr('بابا! 🥰', 'Папа! 🥰')], 2.6);
+        }
+      }
+      if (!this.nextPapaAt) this.nextPapaAt = this.clock + 15 * 60 + Math.random() * 20 * 60;
+      if (this.clock > this.nextPapaAt && !asleep && !this.act && idle > 2) {
+        this.nextPapaAt = this.clock + 20 * 60 + Math.random() * 25 * 60;
+        this.start('papa');
+      }
     }
 
     // keyboard moods
@@ -648,6 +684,12 @@ export class BabyLife {
         return t > 0.7 && t < a.dur - 0.6 ? 'suck' : 'happy';
       case 'pray':
         return null;
+      case 'papa': {
+        // lips together on each "p", open on each "a"
+        const env = this.spec?.voices?.papa?.env ?? [];
+        const v = env[Math.floor((t - 0.05) / 0.05)] ?? 0;
+        return v > 0.22 ? 'ahh' : t < env.length * 0.05 ? 'suck' : 'happy';
+      }
       case 'biscuit': {
         const c = (t - 0.2) % 1.6;
         if (t < 0.2) return null;
@@ -688,6 +730,8 @@ export class BabyLife {
         return { dy: -Math.abs(Math.sin(t * Math.PI * 2.4)) * 5, rot: 0, scale: 1 };
       case 'listen':
         return { dy: 0, rot: -0.09 * bell(t, 0, a.dur, 0.35), scale: 1 };
+      case 'papa':
+        return { dy: -4 * bell(t, 0, a.dur, 0.3), rot: 0.04 * bell(t, 0, a.dur, 0.3), scale: 1 + 0.02 * bell(t, 0, a.dur, 0.3) };
       case 'startle':
         return { dy: t < 0.4 ? -14 * Math.sin((t / 0.4) * Math.PI) : 0, rot: 0, scale: 1 + (t < 0.4 ? 0.02 : 0) };
       case 'yawn':

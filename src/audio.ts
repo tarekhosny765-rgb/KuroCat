@@ -1274,6 +1274,63 @@ class CatAudio {
     }
   }
 
+  private voiceBufs = new Map<string, { ctx: AudioContext; buf: AudioBuffer | null; data: string }>();
+
+  /** Decode one of the baby's recorded words (data URL) ahead of time. */
+  public prewarmVoice(key: string, dataUrl: string): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const have = this.voiceBufs.get(key);
+    if (have && have.ctx === ctx && have.data === dataUrl) return;
+    const slot = { ctx, buf: null as AudioBuffer | null, data: dataUrl };
+    this.voiceBufs.set(key, slot);
+    fetch(dataUrl)
+      .then((r) => r.arrayBuffer())
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((buf) => {
+        slot.buf = buf;
+      })
+      .catch(() => {
+        /* ignore */
+      });
+  }
+
+  /** Play a recorded word ("папа"); decodes first if needed. */
+  public playVoice(key: string, dataUrl: string): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    this.prewarmVoice(key, dataUrl);
+    const slot = this.voiceBufs.get(key);
+    const go = (buf: AudioBuffer) => {
+      try {
+        const src = ctx.createBufferSource();
+        const g = ctx.createGain();
+        g.gain.value = 1;
+        src.buffer = buf;
+        src.connect(g);
+        g.connect(this.getMasterOutput(ctx));
+        src.start(ctx.currentTime + 0.01);
+        this.sfxBusyUntil = Math.max(this.sfxBusyUntil, performance.now() + buf.duration * 1000 + 300);
+        src.onended = () => {
+          try { src.disconnect(); g.disconnect(); } catch { /* ignore */ }
+        };
+      } catch {
+        /* ignore */
+      }
+    };
+    if (slot?.buf) go(slot.buf);
+    else {
+      // first time: wait for the decode (a few ms)
+      let tries = 0;
+      const wait = () => {
+        const s = this.voiceBufs.get(key);
+        if (s?.buf) go(s.buf);
+        else if (tries++ < 20) window.setTimeout(wait, 50);
+      };
+      wait();
+    }
+  }
+
   /** Position in purr.mp3 of the giggle that is playing (for the laughing mouth), or null. */
   public getGiggleTime(): number | null {
     const ctx = this.ctx;

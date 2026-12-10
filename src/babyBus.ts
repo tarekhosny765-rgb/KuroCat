@@ -1,7 +1,7 @@
 // Shared event hub for the baby + crocodile skin: menu actions, keyboard stats, what the baby "hears",
 // and the per-day counters. No Tauri imports so the Android build can use it too.
 
-export type BabyAction = 'bottle' | 'biscuit' | 'rattle' | 'ball' | 'photos' | 'stats' | 'ears' | 'age' | 'prayer' | 'weather';
+export type BabyAction = 'bottle' | 'biscuit' | 'rattle' | 'ball' | 'photos' | 'stats' | 'ears' | 'age' | 'prayer' | 'weather' | 'papa';
 export type EarEvent = 'voice' | 'clap' | 'name';
 export type StatKey = 'laughs' | 'babbles' | 'cries' | 'naps' | 'feeds' | 'names' | 'claps';
 
@@ -51,7 +51,7 @@ class BabyBus {
   lastKeyAt = 0;
 
   action(a: string): void {
-    const ok: BabyAction[] = ['bottle', 'biscuit', 'rattle', 'ball', 'photos', 'stats', 'ears', 'age', 'prayer', 'weather'];
+    const ok: BabyAction[] = ['bottle', 'biscuit', 'rattle', 'ball', 'photos', 'stats', 'ears', 'age', 'prayer', 'weather', 'papa'];
     if (!ok.includes(a as BabyAction)) return;
     if (a === 'ears') {
       this.earsEnabled = !this.earsEnabled;
@@ -82,8 +82,12 @@ class BabyBus {
     return performance.now() - e.at < 1500 ? e.kind : this.takeEar();
   }
 
+  /** set when papa comes back to the keyboard after 10+ minutes away */
+  papaBack = false;
+
   key(vk: number): void {
     const now = performance.now();
+    if (this.lastKeyAt > 0 && now - this.lastKeyAt > 10 * 60_000) this.papaBack = true;
     if (now - this.lastKeyAt > 5 * 60_000 || this.workStart === 0) this.workStart = now;
     this.lastKeyAt = now;
     this.keyTimes.push(now);
